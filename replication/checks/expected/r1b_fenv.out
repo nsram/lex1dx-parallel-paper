@@ -1,0 +1,4 @@
+warm_down=0 threads=7 vs threads=1: sse_bits_equal=1 result_hash_equal=1 sse_ulps=0
+warm_down=0 threads=8 vs threads=1: sse_bits_equal=1 result_hash_equal=1 sse_ulps=0
+warm_down=1 threads=7 vs threads=1: sse_bits_equal=1 result_hash_equal=1 sse_ulps=0
+warm_down=1 threads=8 vs threads=1: sse_bits_equal=1 result_hash_equal=1 sse_ulps=0

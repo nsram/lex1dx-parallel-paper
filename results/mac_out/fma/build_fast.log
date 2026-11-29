@@ -1,0 +1,40 @@
+In file included from bench/scale_cell.cpp:17:
+bench/weighted_wilber/kmeans.h:98:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+   98 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:152:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  152 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:153:44: warning: 'compute_and_report' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  153 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:26:44: note: overridden virtual function is here
+   26 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+3 warnings generated.
+In file included from bench/weighted_wilber/kmeans_wilber.cpp:8:
+bench/weighted_wilber/kmeans.h:98:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+   98 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:152:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  152 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:153:44: warning: 'compute_and_report' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  153 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+bench/weighted_wilber/kmeans.h:26:44: note: overridden virtual function is here
+   26 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+3 warnings generated.

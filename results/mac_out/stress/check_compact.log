@@ -1,0 +1,1 @@
+PASS exhaustive=20340710 (patterns up to length 12, up to 3 cuts, every cap 0..n+1; cap binding in 5938261) random=20000

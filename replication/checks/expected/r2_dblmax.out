@@ -1,0 +1,6 @@
+threads=1 {M,M},k=1: sse=0 centers0=1.79769e+308
+threads=1 {M-,M},k=1: sse=inf centers0=1.79769e+308
+threads=1 big-range threw: lex1dx: input range too large for binary64 sums of squares
+threads=8 {M,M},k=1: sse=0 centers0=1.79769e+308
+threads=8 {M-,M},k=1: sse=inf centers0=1.79769e+308
+threads=8 big-range threw: lex1dx: input range too large for binary64 sums of squares

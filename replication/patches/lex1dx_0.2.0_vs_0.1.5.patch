@@ -1,0 +1,2554 @@
+--- W_pristine/CHANGELOG.md	2026-11-28 23:53:36.746786112 -0500
++++ W/CHANGELOG.md	2026-11-29 00:05:05.004896393 -0500
+@@ -2,6 +2,19 @@
+ 
+ Dates are the GitHub tag dates, in America/New_York.
+ 
++## 0.2.0 — unreleased
++
++Multithreaded release. Every output field (bounds, centers, upper boundaries, SSE and counters) is the same bit pattern at every thread count, and on all tested inputs it equals the 0.1.5 serial result. All 0.1.5 fixes are included.
++
++- New internal parallel layer (`cpp/src/par.hpp`): a thread pool, thread-local profiling hooks, and switches read from the environment (`LEX1DX_PAR_THREADS`, `LEX1DX_PAR_SORT`, `LEX1DX_PAR_COLLAPSE`, `LEX1DX_PAR_MISC`, `LEX1DX_PAR_AUTO` and related). With none set, the library runs serially as in 0.1.5.
++- Parallel phases: sort (Boost.Sort when available), prelude, Atoms build, Sig5 grouping, Tuned Collapse (costs, exact radix-select threshold, chunked merge pass) and the bin summaries. Each bin's mean and SSE are computed by one thread with the 0.1.5 bin-local arithmetic and combined in bin order. The exact DP, Refine and the heap finish of Collapse stay serial.
++- Sig5 grouping splits the sorted array at positions found by search and verifies every chunk start against the serial scan; if any check fails the call falls back to the serial scan.
++- Refine skips bins whose neighbors cannot have changed (exact active-set skipping); the move trace is identical to the full sweep.
++- Worker threads adopt the calling thread's floating-point environment at the start of each parallel region.
++- The pool constructor releases its workers if starting a worker fails, and profiling state is thread-local, so concurrent `cluster()` calls do not mix counters.
++- `cluster()` throws `std::overflow_error` when the range of the data (or, for weighted input, the total weight times the largest magnitude or squared range) is too large for binary64 sums, instead of returning infinite or NaN sums. The check is skipped when all values are equal or `k == 1`.
++- New tests: `test_pool_ex`, `test_prof_isolation`, `test_weighted_guard`, `test_pool_ctor_fail` (Linux only) run under ctest; the long serial-versus-parallel programs in `cpp/stress` are built with `-DLEX1DX_BUILD_STRESS=ON`, and `cpp/stress/run_sanitizers.sh` runs the tests under ASan+UBSan or TSan.
++
+ ## 0.1.5 — 2026-11-28
+ 
+ Serial bug-fix release. No parallel code.
+--- W_pristine/CMakeLists.txt	2026-11-28 23:53:36.746786112 -0500
++++ W/CMakeLists.txt	2026-11-28 23:59:54.823945342 -0500
+@@ -10,6 +10,11 @@
+ 
+ include(${CMAKE_CURRENT_LIST_DIR}/cpp/cmake/LexFloatingPoint.cmake)
+ 
++set(THREADS_PREFER_PTHREAD_FLAG ON)
++find_package(Threads REQUIRED)
++find_path(LEX1DX_BOOST_SORT_INCLUDE
++  NAMES boost/sort/block_indirect_sort/block_indirect_sort.hpp)
++
+ option(LEX1DX_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
+ option(LEX1DX_BUILD_CLI "Build the lex1dx_dump tool" ${PROJECT_IS_TOP_LEVEL})
+ 
+@@ -35,6 +40,13 @@
+     ${PROJECT_SOURCE_DIR}/third_party/kmeans1d
+ )
+ lex_strict_fp(lex1dx)
++target_link_libraries(lex1dx PUBLIC Threads::Threads)
++if(LEX1DX_BOOST_SORT_INCLUDE)
++  message(STATUS "lex1dx: Boost.Sort found (${LEX1DX_BOOST_SORT_INCLUDE}); parallel sort enabled")
++  target_include_directories(lex1dx PRIVATE ${LEX1DX_BOOST_SORT_INCLUDE})
++else()
++  message(WARNING "lex1dx: Boost.Sort headers not found; parallel sort falls back to std::sort")
++endif()
+ if(MSVC)
+   target_compile_options(lex1dx PRIVATE /W4)
+ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+@@ -49,7 +61,11 @@
+ 
+ if(LEX1DX_BUILD_TESTS)
+   enable_testing()
+-  foreach(t edge quality agree review)
++  set(LEX1DX_TESTS edge quality agree review pool_ex prof_isolation weighted_guard)
++  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    list(APPEND LEX1DX_TESTS pool_ctor_fail) # interposes pthread_create via dlsym(RTLD_NEXT): Linux only
++  endif()
++  foreach(t ${LEX1DX_TESTS})
+     add_executable(test_${t} cpp/tests/test_${t}.cpp)
+     target_link_libraries(test_${t} PRIVATE lex1dx)
+     target_include_directories(test_${t} PRIVATE ${PROJECT_SOURCE_DIR}/cpp/src ${PROJECT_SOURCE_DIR}/cpp/include)
+@@ -57,4 +73,20 @@
+     add_test(NAME ${t} COMMAND test_${t})
+   endforeach()
+   # exact.cpp is part of the library; quality/edge tests may also call lex::ckmeans_exact
++  if(TARGET test_pool_ctor_fail)
++    target_link_libraries(test_pool_ctor_fail PRIVATE ${CMAKE_DL_LIBS})
++  endif()
++endif()
++
++# Long identity stress programs (serial vs parallel code paths). Several minutes; not part of ctest by default.
++option(LEX1DX_BUILD_STRESS "Build the serial-vs-parallel stress programs" OFF)
++if(LEX1DX_BUILD_STRESS)
++  enable_testing()
++  foreach(t sig5 cluster collapse refine)
++    add_executable(stress_${t} cpp/stress/stress_${t}.cpp)
++    target_link_libraries(stress_${t} PRIVATE lex1dx)
++    target_include_directories(stress_${t} PRIVATE ${PROJECT_SOURCE_DIR}/cpp/src ${PROJECT_SOURCE_DIR}/cpp/include)
++    lex_strict_fp(stress_${t})
++    add_test(NAME stress_${t} COMMAND stress_${t})
++  endforeach()
+ endif()
+diff -ruN W_pristine/cpp/src/atoms.cpp W/cpp/src/atoms.cpp
+--- W_pristine/cpp/src/atoms.cpp	2026-11-28 23:53:36.746786112 -0500
++++ W/cpp/src/atoms.cpp	2026-11-28 23:53:36.770786186 -0500
+@@ -4,14 +4,253 @@
+ #pragma GCC optimize("-ffp-contract=off")
+ #endif
+ #include "detail.hpp"
++#include "par.hpp"
+ 
+ namespace lex::detail {
+ 
++namespace {
++// Parallel build of the unweighted, precision-0 Atoms. Bit-identical to the serial constructor by
++// construction: every floating-point reduction keeps the stock left-to-right order.
++//  * mean / center: stock's two serial passes, run on thread 0 while the other threads fault in the
++//    output arrays and count atom boundaries (integer work).
++//  * atom boundaries, start[], value[] (= sorted[first] - center, one subtraction), atom_id[]: pure
++//    functions of neighbouring elements, split into chunks with prefix offsets.
++//  * prefix_hi / prefix_lo: a running double-double sum whose every step depends on the previous
++//    one. It stays one serial pass over the elements in stock order (same instructions), reading
++//    atom_id / value that the parallel steps produced.
++void atoms_build_par(Atoms& a) {
++    using lex::par::clk;
++    lex::par::Prof* pf = lex::par::prof();
++    const int n = a.n;
++    const std::size_t N = static_cast<std::size_t>(n);
++    const int nt = lex::par::threads_for(N);
++    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
++    const double* sv = a.sorted.data();
++
++    a.atom_id.reserve(N);
++    a.start.reserve(N + 1);
++    a.value.reserve(N);
++    a.prefix_hi.reserve(N + 1);
++    a.prefix_lo.reserve(N + 1);
++
++    const auto t0 = clk::now();
++    // Region 1: thread 0 = centre chains; threads 1.. = page faults + boundary counts.
++    // With nt == 1 thread 0 does everything.
++    const int nw = std::max(1, nt - 1);
++    std::vector<int> cnt(static_cast<std::size_t>(nw), 0);
++    double chain_s = 0;
++    auto count_part = [&](int w) {
++        std::size_t lo, hi;
++        lex::par::part(N, nw, w, lo, hi);
++        int c = 0;
++        for (std::size_t i = lo; i < hi; ++i) c += (i == 0 || sv[i] != sv[i - 1]);
++        cnt[static_cast<std::size_t>(w)] = c;
++    };
++    auto fault_part = [&](int w) {
++        auto slice = [&](auto& vec, std::size_t len) {
++            using T = typename std::remove_reference_t<decltype(vec)>::value_type;
++            std::size_t lo, hi;
++            lex::par::part(len, nw, w, lo, hi);
++            lex::par::populate_range(vec.data() + lo, (hi - lo) * sizeof(T));
++        };
++        slice(a.atom_id, N); slice(a.start, N + 1); slice(a.value, N);
++        slice(a.prefix_hi, N + 1); slice(a.prefix_lo, N + 1);
++    };
++    double center = 0, m = 0;
++    auto chains = [&] {
++        const auto c0 = clk::now();
++        double s = 0;
++        for (int i = 0; i < n; ++i) s += sv[i];
++        m = s / n;
++        double c = 0;
++        for (int i = 0; i < n; ++i) c += sv[i] - m;
++        center = m + c / n;
++        chain_s = lex::par::secs(c0, clk::now());
++    };
++    pool.run(std::max(nt, 1), [&](int t) {
++        if (nt <= 1) {
++            chains();
++            return;
++        }
++        if (t == 0) { chains(); return; }
++        fault_part(t - 1);
++        count_part(t - 1);
++    });
++    if (nt <= 1) { for (int w = 0; w < nw; ++w) count_part(w); }
++    a.mean_naive = m;
++    a.center = center;
++    a.atom_id.resize(N);
++    a.start.resize(N + 1);
++    a.value.resize(N);
++    a.prefix_hi.resize(N + 1);
++    a.prefix_lo.resize(N + 1);
++    const auto t1 = clk::now();
++
++    std::vector<int> base(static_cast<std::size_t>(nw) + 1, 0);
++    for (int w = 0; w < nw; ++w) base[static_cast<std::size_t>(w) + 1] = base[static_cast<std::size_t>(w)] + cnt[static_cast<std::size_t>(w)];
++    const int d = base[static_cast<std::size_t>(nw)];
++    // Region 2: fill start, value, atom_id by chunk.
++    int* start = a.start.data();
++    double* value = a.value.data();
++    int* atom_id = a.atom_id.data();
++    pool.run(nw, [&](int w) {
++        std::size_t lo, hi;
++        lex::par::part(N, nw, w, lo, hi);
++        int g = base[static_cast<std::size_t>(w)];
++        for (std::size_t i = lo; i < hi; ++i) {
++            if (i == 0 || sv[i] != sv[i - 1]) {
++                start[g] = static_cast<int>(i);
++                value[g] = sv[i] - center;
++                ++g;
++            }
++            atom_id[i] = g - 1;
++        }
++    });
++    start[d] = n;
++    a.d = d;
++    a.start.resize(static_cast<std::size_t>(d) + 1);
++    a.value.resize(static_cast<std::size_t>(d));
++    const auto t2 = clk::now();
++
++    // Region 3 (serial, stock order): running double-double sum.
++    double* ph = a.prefix_hi.data();
++    double* pl = a.prefix_lo.data();
++    ph[0] = 0.0;
++    pl[0] = 0.0;
++    double hi = 0, lo = 0;
++    for (int e = 0; e < n; ++e) {
++        const double x = value[atom_id[e]];
++        const double t = hi + x; // TwoSum: t + err == hi + x exactly
++        const double bv = t - hi;
++        lo += (hi - (t - bv)) + (x - bv);
++        hi = t;
++        ph[e + 1] = hi;
++        pl[e + 1] = lo;
++    }
++    if (pf) {
++        const auto t3 = clk::now();
++        pf->a_alloc += lex::par::secs(t0, t1);
++        pf->a_fill += lex::par::secs(t1, t2);
++        pf->a_prefix += lex::par::secs(t2, t3);
++        pf->a_center += chain_s;
++    }
++}
++
++void two_sum(std::vector<double>& hi, std::vector<double>& lo, int j, double x) {
++    const double s = hi[j] + x;
++    const double bv = s - hi[j];
++    hi[j + 1] = s;
++    lo[j + 1] = lo[j] + (hi[j] - (s - bv)) + (x - bv);
++}
++
++// Parallel build of the weighted, precision-0 Atoms (the Sig5 path hands the group means and
++// counts here). Bit-identical to the serial weighted constructor: every floating-point reduction
++// keeps its stock left-to-right order.
++//  * W, S and the centring chain: stock's serial passes, on thread 0 while the others allocate and
++//    zero-fill the nine output arrays (one array per task) and count atom boundaries (integer work).
++//  * atom boundaries, start[], value[] (= sorted[first] - center), atom_id[]: functions of
++//    neighbouring elements only, split into chunks with prefix offsets.
++//  * the three double-double running sums (w, w*z, w*z*z) are independent of each other and each
++//    stays one serial pass in stock order; the three passes run on three threads.
++void atoms_build_weighted_par(Atoms& a) {
++    const int n = a.n;
++    const std::size_t N = static_cast<std::size_t>(n);
++    const int nt = lex::par::threads_for(N);
++    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
++    const double* sv = a.sorted.data();
++    const double* ew = a.elem_weight.data();
++
++    const int nw = std::max(1, nt - 1);
++    std::vector<int> cnt(static_cast<std::size_t>(nw), 0);
++    double center = 0;
++    auto count_part = [&](int w) {
++        std::size_t lo, hi;
++        lex::par::part(N, nw, w, lo, hi);
++        int c = 0;
++        for (std::size_t i = lo; i < hi; ++i) c += (i == 0 || sv[i] != sv[i - 1]);
++        cnt[static_cast<std::size_t>(w)] = c;
++    };
++    // The nine output arrays are allocated and zero-filled by different threads at once (a
++    // std::vector zero-fills serially on resize); the arrays are separate objects, so there is no
++    // shared state.
++    auto alloc_task = [&](int c) {
++        switch (c) {
++            case 0: a.atom_id.assign(N, 0); break;
++            case 1: a.start.assign(N + 1, 0); break;
++            case 2: a.value.assign(N, 0.0); break;
++            case 3: a.w_hi.assign(N + 1, 0.0); break;
++            case 4: a.w_lo.assign(N + 1, 0.0); break;
++            case 5: a.ws_hi.assign(N + 1, 0.0); break;
++            case 6: a.ws_lo.assign(N + 1, 0.0); break;
++            case 7: a.wq_hi.assign(N + 1, 0.0); break;
++            default: a.wq_lo.assign(N + 1, 0.0); break;
++        }
++    };
++    auto chains = [&] {
++        double W = 0, S = 0;
++        for (int i = 0; i < n; ++i) { W += ew[i]; S += ew[i] * sv[i]; }
++        const double m = S / W;
++        double c = 0;
++        for (int i = 0; i < n; ++i) c += ew[i] * (sv[i] - m);
++        center = m + c / W;
++    };
++    pool.run(nt, [&](int t) {
++        if (t == 0) { chains(); return; }
++        for (int c = t - 1; c < 9; c += nw) alloc_task(c);
++        count_part(t - 1);
++    });
++    a.center = center;
++
++    std::vector<int> base(static_cast<std::size_t>(nw) + 1, 0);
++    for (int w = 0; w < nw; ++w) base[static_cast<std::size_t>(w) + 1] = base[static_cast<std::size_t>(w)] + cnt[static_cast<std::size_t>(w)];
++    const int d = base[static_cast<std::size_t>(nw)];
++    int* start = a.start.data();
++    double* value = a.value.data();
++    int* atom_id = a.atom_id.data();
++    pool.run(nw, [&](int w) {
++        std::size_t lo, hi;
++        lex::par::part(N, nw, w, lo, hi);
++        int g = base[static_cast<std::size_t>(w)];
++        for (std::size_t i = lo; i < hi; ++i) {
++            if (i == 0 || sv[i] != sv[i - 1]) {
++                start[g] = static_cast<int>(i);
++                value[g] = sv[i] - center;
++                ++g;
++            }
++            atom_id[i] = g - 1;
++        }
++    });
++    start[d] = n;
++    a.d = d;
++    a.start.resize(static_cast<std::size_t>(d) + 1);
++    a.value.resize(static_cast<std::size_t>(d));
++
++    // Three independent serial running sums; a pool smaller than three runs them in turn.
++    const int nth = std::min(3, lex::par::effective_threads());
++    pool.run(nth, [&](int t) {
++        for (int c = t; c < 3; c += nth) {
++            if (c == 0) {
++                for (int e = 0; e < n; ++e) two_sum(a.w_hi, a.w_lo, e, ew[e]);
++            } else if (c == 1) {
++                for (int e = 0; e < n; ++e) two_sum(a.ws_hi, a.ws_lo, e, ew[e] * value[atom_id[e]]);
++            } else {
++                for (int e = 0; e < n; ++e) {
++                    const double z = value[atom_id[e]];
++                    two_sum(a.wq_hi, a.wq_lo, e, ew[e] * z * z);
++                }
++            }
++        }
++    });
++}
++} // namespace
++
+ Atoms::Atoms(std::vector<double> sorted_values, double precision) : sorted(std::move(sorted_values)) {
+     n = static_cast<int>(sorted.size());
++    if (precision == 0 && n > 0 && lex::par::cfg().par_misc) { atoms_build_par(*this); return; }
+     double s = 0;
+     for (int i = 0; i < n; ++i) s += sorted[i];
+     const double m = s / n;
++    mean_naive = m;
+     double c = 0;
+     for (int i = 0; i < n; ++i) c += sorted[i] - m;
+     center = m + c / n;
+@@ -71,18 +310,13 @@
+     return total;
+ }
+ 
+-namespace {
+-void two_sum(std::vector<double>& hi, std::vector<double>& lo, int j, double x) {
+-    const double s = hi[j] + x;
+-    const double bv = s - hi[j];
+-    hi[j + 1] = s;
+-    lo[j + 1] = lo[j] + (hi[j] - (s - bv)) + (x - bv);
+-}
+-} // namespace
+-
+ Atoms::Atoms(std::vector<double> sorted_values, std::vector<double> sorted_weights, double precision)
+     : sorted(std::move(sorted_values)), weighted(true), elem_weight(std::move(sorted_weights)) {
+     n = static_cast<int>(sorted.size());
++    if (precision == 0 && n > 0 && lex::par::cfg().par_misc && lex::par::threads_for(static_cast<std::size_t>(n)) > 1) {
++        atoms_build_weighted_par(*this);
++        return;
++    }
+     double W = 0, S = 0;
+     for (int i = 0; i < n; ++i) { W += elem_weight[i]; S += elem_weight[i] * sorted[i]; }
+     const double m = S / W;
+diff -ruN W_pristine/cpp/src/detail.hpp W/cpp/src/detail.hpp
+--- W_pristine/cpp/src/detail.hpp	2026-11-28 23:53:36.746786112 -0500
++++ W/cpp/src/detail.hpp	2026-11-28 23:54:33.730960833 -0500
+@@ -13,6 +13,7 @@
+ struct Atoms {
+     std::vector<double> sorted;
+     double center = 0;
++    double mean_naive = 0; ///< unweighted ctor: left-to-right sum of sorted / n (the centring constant of the prefix sums)
+     std::vector<int> atom_id, start;
+     std::vector<double> value;
+     std::vector<double> prefix_hi, prefix_lo;
+diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
+--- W_pristine/cpp/src/lex1dx.cpp	2026-11-28 23:53:36.746786112 -0500
++++ W/cpp/src/lex1dx.cpp	2026-11-29 00:04:56.216869447 -0500
+@@ -7,7 +7,9 @@
+ 
+ #include "detail.hpp"
+ #include "siggroup.hpp"
++#include "siggroup_par.hpp"
+ #include "tuned_collapse.hpp"
++#include "tuned_collapse_par.hpp"
+ #include "kmeans.h"
+ 
+ #include <algorithm>
+@@ -39,7 +41,7 @@
+                  "; only finite values are allowed");
+ }
+ 
+-void check_weights(const double* ws, std::size_t n) {
++double check_weights(const double* ws, std::size_t n) {
+     if (ws == nullptr) fail("weights pointer is null");
+     double W = 0;
+     for (std::size_t i = 0; i < n; ++i) {
+@@ -50,6 +52,7 @@
+     }
+     if (!(W > 0) || !std::isfinite(W))
+         fail("weights must sum to a positive finite total, got " + show(W));
++    return W;
+ }
+ 
+ int resolve_sig(const Options& options) {
+@@ -72,16 +75,29 @@
+ void apply_user_weights(siggroup::Groups& g, const std::vector<double>& sorted,
+                         const std::vector<double>& wts) {
+     const int G = static_cast<int>(g.start.size()) - 1;
+-    for (int i = 0; i < G; ++i) {
+-        const int lo = g.start[i], hi = g.start[i + 1];
+-        double W = 0, S = 0;
+-        for (int e = lo; e < hi; ++e) {
+-            W += wts[e];
+-            S += wts[e] * sorted[e];
++    // Each group's W and S are left-to-right sums over its own elements and groups do not share
++    // elements, so splitting the groups across threads leaves every sum unchanged.
++    auto body = [&](int g0, int g1) {
++        for (int i = g0; i < g1; ++i) {
++            const int lo = g.start[i], hi = g.start[i + 1];
++            double W = 0, S = 0;
++            for (int e = lo; e < hi; ++e) {
++                W += wts[e];
++                S += wts[e] * sorted[e];
++            }
++            g.w[i] = W;
++            g.mean[i] = W > 0 ? S / W : g.mean[i];
+         }
+-        g.w[i] = W;
+-        g.mean[i] = W > 0 ? S / W : g.mean[i];
+-    }
++    };
++    const int nt = (lex::par::cfg().par_misc && lex::par::effective_threads() > 1)
++                       ? lex::par::threads_for(sorted.size()) : 1;
++    if (nt <= 1 || G < nt) { body(0, G); return; }
++    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
++    pool.run(nt, [&](int t) {
++        std::size_t lo, hi;
++        lex::par::part(static_cast<std::size_t>(G), nt, t, lo, hi);
++        body(static_cast<int>(lo), static_cast<int>(hi));
++    });
+ }
+ 
+ struct Agg { std::vector<double> w, wx, wx2; };
+@@ -305,6 +321,142 @@
+     return r;
+ }
+ 
++
++// ---- parallel prelude and summaries. Enabled by lex::par::cfg().par_misc.
++
++// Finite inputs whose centring or squared residuals would overflow give NaN costs and SSE
++// (and NaNs must never reach nth_element). Reject them: the sum of |x| and n * span^2 must be finite.
++void check_range(const double* xs, std::size_t n) {
++    if (n == 0) return;
++    double lo = xs[0], hi = xs[0], amax = 0;
++    for (std::size_t i = 0; i < n; ++i) {
++        lo = std::min(lo, xs[i]); hi = std::max(hi, xs[i]); amax = std::max(amax, std::fabs(xs[i]));
++    }
++    const double span = hi - lo, dn = static_cast<double>(n);
++    if (span == 0) return; // all values equal: one atom, nothing is summed against a centre
++    if (!std::isfinite(span) || !std::isfinite(amax * dn) || !std::isfinite(span * span * dn))
++        throw std::overflow_error("lex1dx: input range too large for binary64 sums of squares");
++}
++
++// Weighted inputs: the weighted sums are W*max|x| and W*span^2 at most (W = sum of weights, finite by
++// check_weights). Same exception as check_range, so a huge weight times a finite value cannot reach the sums.
++void check_weighted_range(const double* xs, std::size_t n, double W) {
++    if (n == 0) return;
++    double lo = xs[0], hi = xs[0], amax = 0;
++    for (std::size_t i = 0; i < n; ++i) {
++        lo = std::min(lo, xs[i]); hi = std::max(hi, xs[i]); amax = std::max(amax, std::fabs(xs[i]));
++    }
++    const double span = hi - lo;
++    if (span == 0) return;
++    if (!std::isfinite(amax * W) || !std::isfinite(span * span * W))
++        throw std::overflow_error("lex1dx: input range times total weight too large for binary64 weighted sums");
++}
++
++// Same error as check_finite: the lowest index holding a non-finite value.
++void check_finite_par(const double* xs, std::size_t n) {
++    if (n == 0) fail("input is empty");
++    const int nt = lex::par::threads_for(n);
++    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
++    std::vector<std::size_t> first(static_cast<std::size_t>(nt), n);
++    pool.run(nt, [&](int t) {
++        std::size_t lo, hi;
++        lex::par::part(n, nt, t, lo, hi);
++        for (std::size_t i = lo; i < hi; ++i)
++            if (!std::isfinite(xs[i])) { first[static_cast<std::size_t>(t)] = i; return; }
++    });
++    for (std::size_t f : first)
++        if (f < n)
++            fail("input value at index " + std::to_string(f) + " is " + show(xs[f]) +
++                 "; only finite values are allowed");
++}
++
++std::vector<double> copy_par(const double* xs, std::size_t n) {
++    std::vector<double> v;
++    v.reserve(n);
++    const int nt = lex::par::threads_for(n);
++    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
++    pool.run(nt, [&](int t) {
++        std::size_t lo, hi;
++        lex::par::part(n, nt, t, lo, hi);
++        lex::par::populate_range(v.data() + lo, (hi - lo) * sizeof(double));
++    });
++    v.resize(n);
++    double* dst = v.data();
++    pool.run(nt, [&](int t) {
++        std::size_t lo, hi;
++        lex::par::part(n, nt, t, lo, hi);
++        std::copy(xs + lo, xs + hi, dst + lo);
++    });
++    return v;
++}
++
++int count_distinct_par(const std::vector<double>& sorted) {
++    const std::size_t n = sorted.size();
++    if (n == 0) return 0;
++    const int nt = lex::par::threads_for(n);
++    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
++    std::vector<int> cnt(static_cast<std::size_t>(nt), 0);
++    const double* sv = sorted.data();
++    pool.run(nt, [&](int t) {
++        std::size_t lo, hi;
++        lex::par::part(n, nt, t, lo, hi);
++        int c = 0;
++        for (std::size_t i = std::max<std::size_t>(lo, 1); i < hi; ++i) c += sv[i] != sv[i - 1];
++        cnt[static_cast<std::size_t>(t)] = c;
++    });
++    int d = 1;
++    for (int c : cnt) d += c;
++    return d;
++}
++
++// summarize_raw with the same arithmetic. Each bin's mean and SSE come from bin_moments_unweighted,
++// which reads only that bin's elements left to right, so bins are independent: one thread per bin,
++// and the SSE is the sum of the per-bin parts in bin order, the same order as summarize_raw.
++Result summarize_raw_par(const std::vector<double>& sorted, std::vector<int> b,
++                         int D, int Dprime, int sig, lex::detail::RefineStats stats, bool presorted,
++                         const std::string& solver_used) {
++    const int k = static_cast<int>(b.size()) - 1;
++    const std::size_t N = sorted.size();
++    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
++    Result r;
++    r.sizes.resize(k);
++    r.centers.resize(k);
++    r.upper.resize(k);
++    std::vector<double> part(static_cast<std::size_t>(k), 0.0);
++    const int nt = lex::par::threads_for(N);
++    std::vector<int> bin_lo(static_cast<std::size_t>(nt) + 1, k);
++    for (int t = 0; t < nt; ++t) {
++        std::size_t elo, ehi;
++        lex::par::part(N, nt, t, elo, ehi);
++        bin_lo[static_cast<std::size_t>(t)] =
++            static_cast<int>(std::lower_bound(b.begin(), b.begin() + k, static_cast<int>(elo)) - b.begin());
++    }
++    bin_lo[0] = 0;
++    pool.run(nt, [&](int t) {
++        for (int i = bin_lo[static_cast<std::size_t>(t)]; i < bin_lo[static_cast<std::size_t>(t) + 1]; ++i) {
++            const int lo = b[i], hi = b[i + 1];
++            double mean = 0, p = 0;
++            bin_moments_unweighted(sorted, lo, hi, mean, p);
++            part[static_cast<std::size_t>(i)] = p;
++            r.sizes[i] = hi - lo;
++            r.centers[i] = mean;
++            r.upper[i] = sorted[hi - 1];
++        }
++    });
++    double sse = 0;
++    for (int i = 0; i < k; ++i) sse += part[static_cast<std::size_t>(i)];
++    r.bounds = std::move(b);
++    r.sse = sse;
++    r.D = D;
++    r.Dprime = Dprime;
++    r.sig = sig;
++    r.sweeps = stats.sweeps;
++    r.moves = stats.moves;
++    r.presorted = presorted;
++    r.solver_used = solver_used;
++    return r;
++}
++
+ } // namespace
+ 
+ Result cluster(const double* xs, std::size_t n, int k, const Options& options) {
+@@ -312,41 +464,67 @@
+ }
+ 
+ Result cluster(const double* xs, std::size_t n, int k, const double* weights, const Options& options) {
+-    check_finite(xs, n);
++    using lex::par::clk;
++    lex::par::Prof* pf = lex::par::prof();
++    clk::time_point tp0 = clk::now(), tp1, tps0;
++    lex::par::CallScope par_scope(n);
++    const bool misc = lex::par::cfg().par_misc;
++    if (misc) check_finite_par(xs, n); else check_finite(xs, n);
++    // With k == 1 the partition is fixed and the summaries are computed bin-locally, so no overflowing
++    // sum can reach the result; the range checks apply from k == 2 on.
++    if (k != 1) check_range(xs, n);
++    if (pf) { tp1 = clk::now(); pf->p_finite += lex::par::secs(tp0, tp1); }
+     if (k < 1) fail("k must be at least 1, got " + std::to_string(k));
+     if (!(options.tolerance > 0 && options.tolerance < 1))
+         fail("tolerance must be in (0, 1), got " + show(options.tolerance));
+     int used_sig = resolve_sig(options);
+     const bool weighted = (weights != nullptr);
+-    if (weighted) check_weights(weights, n);
++    if (weighted) {
++        const double W = check_weights(weights, n);
++        if (k != 1) check_weighted_range(xs, n, W);
++    }
+ 
+-    std::vector<double> sorted(xs, xs + n);
++    const auto tc0 = clk::now();
++    std::vector<double> sorted = misc ? copy_par(xs, n) : std::vector<double>(xs, xs + n);
+     std::vector<double> wts;
+     bool did_sort;
++    if (pf) { tps0 = clk::now(); pf->prelude += lex::par::secs(tp0, tps0); pf->p_copy += lex::par::secs(tc0, tps0); }
+     if (weighted) {
+         wts.assign(weights, weights + n);
+         did_sort = lex::detail::sort_pairs(sorted, wts);
+     } else {
+         did_sort = lex::detail::sort_values(sorted);
+     }
+-    const int D = count_distinct(sorted);
++    if (pf) { tp1 = clk::now(); pf->sort += lex::par::secs(tps0, tp1); tp0 = tp1; }
++    const int D = misc ? count_distinct_par(sorted) : count_distinct(sorted);
++    if (pf) { tp1 = clk::now(); pf->prelude += lex::par::secs(tp0, tp1); pf->p_distinct += lex::par::secs(tp0, tp1); tp0 = tp1; }
+ 
+     std::vector<int> elem_start;
++    const std::vector<double>* sorted_ref = &sorted;
+     std::unique_ptr<Atoms> storage;
+     bool map_groups = false;
+     if (used_sig > 0) {
+         // Raise precision until there are at least k groups, or we reach raw atoms.
+         // This is the v0.1.0 k-preserving fallback, starting from the requested sig.
+         int sig = used_sig;
+-        auto g = siggroup::group_fast(sorted, sig);
++        const bool par_group = misc && lex::par::effective_threads() > 1;
++        // cluster() reads only start / mean / w; the long double sum / sumsq stay out of the
++        // parallel path (the serial path still stores them, as before).
++        auto make_groups = [&](int sg) {
++            return par_group ? siggroup::group_fast_par(sorted, sg, false) : siggroup::group_fast(sorted, sg);
++        };
++        const auto tg0 = clk::now();
++        auto g = make_groups(sig);
+         if (weighted) apply_user_weights(g, sorted, wts);
+         while (static_cast<int>(g.w.size()) < k &&
+                static_cast<int>(g.w.size()) < D &&
+                sig < 15) {
+             ++sig;
+-            g = siggroup::group_fast(sorted, sig);
++            g = make_groups(sig);
+             if (weighted) apply_user_weights(g, sorted, wts);
+         }
++        const auto tg1 = clk::now();
++        if (pf) pf->sg_group += lex::par::secs(tg0, tg1);
+         if (static_cast<int>(g.w.size()) < k && static_cast<int>(g.w.size()) < D) {
+             if (weighted) storage = std::make_unique<Atoms>(sorted, wts, 0.0);
+             else storage = std::make_unique<Atoms>(sorted, 0.0);
+@@ -355,15 +533,23 @@
+             used_sig = sig;
+             elem_start = std::move(g.start);
+             lex::detail::sort_pairs(g.mean, g.w);
++            const auto tg2 = clk::now();
+             storage = std::make_unique<Atoms>(std::move(g.mean), std::move(g.w), 0.0);
++            if (pf) { pf->sg_pairs += lex::par::secs(tg1, tg2); pf->sg_ctor += lex::par::secs(tg2, clk::now()); }
+             map_groups = true;
+         }
+     } else if (weighted) {
+         storage = std::make_unique<Atoms>(sorted, wts, 0.0);
++    } else if (misc) {
++        // The unweighted full-precision Atoms keeps its own copy of the sorted values; hand them over
++        // instead of copying (summarize then reads a.sorted, which holds the same values).
++        storage = std::make_unique<Atoms>(std::move(sorted), 0.0);
++        sorted_ref = &storage->sorted;
+     } else {
+         storage = std::make_unique<Atoms>(sorted, 0.0);
+     }
+     Atoms& a = *storage;
++    if (pf) { tp1 = clk::now(); pf->atoms += lex::par::secs(tp0, tp1); tp0 = tp1; }
+     a.presorted = !did_sort;
+     const int Dprime = a.d;
+     int kk = k;
+@@ -377,8 +563,10 @@
+         const int m = static_cast<int>(std::max<std::size_t>(static_cast<std::size_t>(kk),
+                                                              std::min<std::size_t>(Mreq, static_cast<std::size_t>(a.d))));
+         if (m >= a.d) groups = a.start;
++        else if (lex::par::cfg().par_collapse) groups = lex::par::par_tuned_collapse(a, m, nullptr);
+         else groups = tuned_collapse(a, m, nullptr);
+     }
++    if (pf) { tp1 = clk::now(); pf->collapse += lex::par::secs(tp0, tp1); tp0 = tp1; }
+ 
+     const std::string requested = (options.solver == Solver::Ckmeans) ? "ckmeans" : "wilber";
+     std::string solver_used = requested;
+@@ -398,15 +586,20 @@
+         solver_used = used_fallback ? "ckmeans" : "wilber";
+     }
+ 
++    if (pf) { tp1 = clk::now(); pf->dp += lex::par::secs(tp0, tp1); tp0 = tp1; }
+     // Full-precision Exact already solved the original problem on the atoms.
+     // Skip Refine so a verified DP optimum cannot be undone by a tie move.
+     lex::detail::RefineStats stats;
+     const bool preserve_exact = (options.mode == Mode::Exact && used_sig == 0);
+     if (!preserve_exact)
+         stats = lex::detail::refine(a, b, options.tolerance);
++    if (pf) { tp1 = clk::now(); pf->refine += lex::par::secs(tp0, tp1); tp0 = tp1; }
+     if (map_groups) b = map_raw(b, elem_start, true);
+     if (weighted) return summarize_weighted(sorted, wts, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
+-    return summarize_raw(sorted, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
++    Result res = (misc && lex::par::effective_threads() > 1) ? summarize_raw_par(*sorted_ref, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used)
++                      : summarize_raw(*sorted_ref, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
++    if (pf) { pf->summarize += lex::par::secs(tp0, clk::now()); }
++    return res;
+ }
+ 
+ int Result::assign(double x) const {
+diff -ruN W_pristine/cpp/src/par.hpp W/cpp/src/par.hpp
+--- W_pristine/cpp/src/par.hpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/src/par.hpp	2026-11-29 00:04:56.220869460 -0500
+@@ -0,0 +1,272 @@
++// Parallel switches and per-phase profiling hooks for lex1dx (internal, not public API).
++// Defaults reproduce stock behaviour exactly (serial sort, serial tuned_collapse).
++#pragma once
++#include <cfenv>
++#include <algorithm>
++#include <chrono>
++#include <condition_variable>
++#include <cstddef>
++#include <cstdint>
++#include <cstdlib>
++#include <functional>
++#include <memory>
++#include <mutex>
++#include <thread>
++#include <vector>
++#include <exception>
++#if defined(__linux__)
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
++
++namespace lex::par {
++
++struct Cfg {
++    int threads = 1;          // worker count used by the parallel paths
++    bool par_sort = false;    // Boost.Sort block_indirect_sort + parallel canonicalise / is_sorted
++    bool par_collapse = false;// restructured, thread-parallel tuned collapse
++    bool refine_active = true;  // exact active-set skipping in Refine (bit-identical)
++    bool par_misc = false;    // parallel prelude (finite check, copy, distinct count), Atoms, summarize
++    std::size_t min_par = 1u << 15; // smallest region split across threads (tests lower it)
++    // Thread-count rule (used when auto_rule is set; CallScope sets a thread-local count,
++    // leaving the process-global `threads` unchanged):
++    //   threads = 1 if n < serial_below, else min(max_threads or hardware cores, ceil(n / min_chunk)).
++    bool auto_rule = false;
++    int max_threads = 0;                   // 0 = std::thread::hardware_concurrency()
++    std::size_t min_chunk = 1u << 17;      // elements per thread the rule asks for
++    std::size_t serial_below = 1u << 17;   // below this N everything runs on one thread
++};
++inline Cfg& cfg() {
++    static Cfg c = [] {
++        Cfg x;
++        // Environment switches: LEX1DX_PAR_THREADS=n, LEX1DX_PAR_SORT=1, LEX1DX_PAR_COLLAPSE=1.
++        if (const char* e = std::getenv("LEX1DX_PAR_THREADS")) x.threads = std::max(1, std::atoi(e));
++        if (const char* e = std::getenv("LEX1DX_PAR_SORT")) x.par_sort = std::atoi(e) != 0;
++        if (const char* e = std::getenv("LEX1DX_PAR_MINPAR")) x.min_par = static_cast<std::size_t>(std::max(1, std::atoi(e)));
++        if (const char* e = std::getenv("LEX1DX_PAR_COLLAPSE")) x.par_collapse = std::atoi(e) != 0;
++        if (const char* e = std::getenv("LEX1DX_REFINE_ACTIVE")) x.refine_active = std::atoi(e) != 0;
++        if (const char* e = std::getenv("LEX1DX_PAR_MISC")) x.par_misc = std::atoi(e) != 0;
++        if (const char* e = std::getenv("LEX1DX_PAR_AUTO")) x.auto_rule = std::atoi(e) != 0;
++        if (const char* e = std::getenv("LEX1DX_PAR_MAXTHREADS")) x.max_threads = std::max(0, std::atoi(e));
++        if (const char* e = std::getenv("LEX1DX_PAR_MINCHUNK")) x.min_chunk = static_cast<std::size_t>(std::max(1, std::atoi(e)));
++        if (const char* e = std::getenv("LEX1DX_PAR_SERIALBELOW")) x.serial_below = static_cast<std::size_t>(std::max(0, std::atoi(e)));
++        return x;
++    }();
++    return c;
++}
++
++// Default thread rule: serial below serial_below, otherwise
++// min(cores, ceil(n / min_chunk)).
++inline int rule_threads(std::size_t n, const Cfg& c) {
++    int hw = c.max_threads > 0 ? c.max_threads : static_cast<int>(std::thread::hardware_concurrency());
++    if (hw < 1) hw = 1;
++    if (n < c.serial_below) return 1;
++    const std::size_t want = (n + c.min_chunk - 1) / c.min_chunk;
++    return static_cast<int>(std::max<std::size_t>(1, std::min<std::size_t>(static_cast<std::size_t>(hw), want)));
++}
++// Per-thread override for the current cluster() call. 0 means "use cfg().threads".
++inline int& tls_call_threads() {
++    thread_local int t = 0;
++    return t;
++}
++// Threads for this call: the CallScope override if one is active, else cfg().threads.
++inline int effective_threads() {
++    int t = tls_call_threads();
++    if (t < 1) t = cfg().threads;
++    if (t < 1) t = 1;
++    return t;
++}
++// Applies the auto_rule (if enabled) for the duration of a cluster() call without
++// mutating the process-global cfg().threads.
++struct CallScope {
++    int prev;
++    explicit CallScope(std::size_t n) : prev(tls_call_threads()) {
++        const Cfg& c = cfg();
++        int t = c.auto_rule ? rule_threads(n, c) : c.threads;
++        tls_call_threads() = t < 1 ? 1 : t;
++    }
++    ~CallScope() { tls_call_threads() = prev; }
++    CallScope(const CallScope&) = delete;
++    CallScope& operator=(const CallScope&) = delete;
++};
++
++// Timings (seconds) of the phases of one cluster() call. Filled only if prof() != nullptr.
++struct Prof {
++    double prelude = 0, sort = 0, atoms = 0, collapse = 0, dp = 0, refine = 0, summarize = 0;
++    // collapse sub-steps
++    double c_cost = 0;      // ids + adjacent merge costs (stock: linked-list walk + cost)
++    double c_thresh = 0;    // threshold selection (stock: copy + nth_element)
++    double c_merge = 0;     // merge pass (stock: serial pass; par: flag runs + counts)
++    double c_compact = 0;   // compaction of the active list (par only)
++    double c_heap = 0;      // heap finish (+ build of compact lists in par)
++    double c_walk = 0;      // final bounds walk
++    int rounds = 0;
++    // sub-steps (prelude split, atoms split, summarize)
++    double p_finite = 0, p_copy = 0, p_distinct = 0;
++    double a_center = 0, a_alloc = 0, a_fill = 0, a_prefix = 0;
++    double s_total = 0;
++    // Sig5 atoms sub-steps: group scan (+ precision fallbacks), sort_pairs of the group means, Atoms ctor
++    double sg_group = 0, sg_pairs = 0, sg_ctor = 0;
++    // refine profile
++    long long r_windows = 0, r_gain_sweeps = 0, r_tie_sweeps = 0, r_moves = 0, r_runs = 0;
++    double r_seen = 0, r_gain = 0, r_tie = 0;
++    long long cov_trunc = 0, cov_flip = 0, cov_allT = 0, cov_deep = 0; // test coverage counters
++    long long merges = 0;
++};
++inline Prof*& prof() { thread_local Prof* p = nullptr; return p; }  // per calling thread
++
++using clk = std::chrono::steady_clock;
++inline double secs(clk::time_point a, clk::time_point b) { return std::chrono::duration<double>(b - a).count(); }
++
++// Contiguous static partition of [0, n) into nt parts.
++inline void part(std::size_t n, int nt, int t, std::size_t& lo, std::size_t& hi) {
++    const std::size_t ntt = static_cast<std::size_t>(nt);
++    const std::size_t tt = static_cast<std::size_t>(t);
++    lo = static_cast<std::size_t>((static_cast<unsigned long long>(n) * tt) / ntt);
++    hi = static_cast<std::size_t>((static_cast<unsigned long long>(n) * (tt + 1)) / ntt);
++}
++
++// Persistent worker pool: run(nt, f) executes f(t) for t = 0..nt-1 (nt <= size()), f(0) on the
++// caller. Avoids paying thread start-up in every parallel region of a Collapse round.
++class Pool {
++public:
++    explicit Pool(int n) : n_(n < 1 ? 1 : n) {
++        try {
++            for (int t = 1; t < n_; ++t) workers_.emplace_back([this, t] { loop(t); });
++        } catch (...) {
++            { std::lock_guard<std::mutex> lk(m_); stop_ = true; }
++            cv_.notify_all();
++            for (auto& w : workers_) w.join();
++            throw;
++        }
++    }
++    ~Pool() {
++        { std::lock_guard<std::mutex> lk(m_); stop_ = true; }
++        cv_.notify_all();
++        for (auto& w : workers_) w.join();
++    }
++    Pool(const Pool&) = delete;
++    Pool& operator=(const Pool&) = delete;
++    int size() const { return n_; }
++    template <class F>
++    void run(int nt, F&& f) {
++        if (nt > n_) nt = n_;
++        if (nt <= 1) { f(0); return; }
++        {
++            std::lock_guard<std::mutex> lk(m_);
++            std::fegetenv(&env_);  // workers adopt the caller's rounding/underflow state for this job
++            job_ = [&f](int t) { f(t); };
++            ep_ = nullptr;
++            active_ = nt;
++            pending_ = nt - 1;
++            ++gen_;
++        }
++        cv_.notify_all();
++        try {
++            f(0);
++        } catch (...) {
++            std::lock_guard<std::mutex> lk(m_);
++            if (!ep_) ep_ = std::current_exception();
++        }
++        std::exception_ptr e;
++        {
++            std::unique_lock<std::mutex> lk(m_);
++            done_.wait(lk, [&] { return pending_ == 0; });
++            job_ = nullptr;
++            e = ep_;
++            ep_ = nullptr;
++        }
++        if (e) std::rethrow_exception(e);
++    }
++private:
++    void loop(int t) {
++        std::uint64_t seen = 0;
++        for (;;) {
++            std::function<void(int)> job;
++            bool mine;
++            std::fenv_t env;
++            {
++                std::unique_lock<std::mutex> lk(m_);
++                cv_.wait(lk, [&] { return stop_ || gen_ != seen; });
++                if (stop_) return;
++                seen = gen_;
++                job = job_;
++                mine = t < active_;
++                if (mine) env = env_;
++            }
++            if (mine) {
++                std::fesetenv(&env);
++                try {
++                    job(t);
++                } catch (...) {
++                    std::lock_guard<std::mutex> lk(m_);
++                    if (!ep_) ep_ = std::current_exception();
++                }
++                std::lock_guard<std::mutex> lk(m_);
++                if (--pending_ == 0) done_.notify_one();
++            }
++        }
++    }
++    int n_;
++    std::vector<std::thread> workers_;
++    std::mutex m_;
++    std::condition_variable cv_, done_;
++    std::function<void(int)> job_;
++    std::exception_ptr ep_;
++    std::uint64_t gen_ = 0;
++    std::fenv_t env_{};
++    int active_ = 0, pending_ = 0;
++    bool stop_ = false;
++};
++
++// One pool per calling thread, shared by all parallel phases of a cluster() call.
++// Grow-only: a later smaller request reuses the existing workers (Pool::run already
++// supports nt <= size()). Thread-local so concurrent cluster() calls from different
++// threads do not destroy each other's pool.
++inline Pool& shared_pool(int nt) {
++    if (nt < 1) nt = 1;
++    thread_local std::unique_ptr<Pool> p;
++    if (!p || p->size() < nt) p.reset(new Pool(nt));
++    return *p;
++}
++
++// Asks the kernel to fault in the pages of [p, p+bytes) for writing (Linux 5.14+); a no-op elsewhere.
++// Touches no C++ objects, so it can be applied to the spare capacity of a std::vector before resize.
++inline void populate_range(void* p, std::size_t bytes) {
++#if defined(__linux__) && defined(MADV_POPULATE_WRITE)
++    static const std::uintptr_t ps = [] {
++        const long v = sysconf(_SC_PAGESIZE);
++        return static_cast<std::uintptr_t>(v > 0 ? v : 4096);
++    }();
++    const std::uintptr_t mask = ps - 1;
++    const std::uintptr_t lo = (reinterpret_cast<std::uintptr_t>(p) + mask) & ~mask;
++    const std::uintptr_t hi = (reinterpret_cast<std::uintptr_t>(p) + bytes) & ~mask;
++    if (hi > lo) (void)madvise(reinterpret_cast<void*>(lo), hi - lo, MADV_POPULATE_WRITE);
++#else
++    (void)p; (void)bytes;
++#endif
++}
++
++// Uninitialised array (std::vector value-initialises, which is a serial memset of the whole array).
++template <class T>
++struct Buf {
++    std::unique_ptr<T[]> p;
++    std::size_t n = 0;
++    Buf() = default;
++    explicit Buf(std::size_t m) : p(new T[m]), n(m) {}
++    T* data() { return p.get(); }
++    const T* data() const { return p.get(); }
++    T& operator[](std::size_t i) { return p[i]; }
++    const T& operator[](std::size_t i) const { return p[i]; }
++};
++
++// Below this many elements a parallel region is not worth its thread start-up cost.
++inline int threads_for(std::size_t n) {
++    const std::size_t mp = cfg().min_par;
++    int nt = effective_threads();
++    if (n < mp) return 1;
++    while (nt > 1 && n / static_cast<std::size_t>(nt) < std::max<std::size_t>(1, mp / 2)) --nt;
++    return nt;
++}
++
++} // namespace lex::par
+diff -ruN W_pristine/cpp/src/refine.cpp W/cpp/src/refine.cpp
+--- W_pristine/cpp/src/refine.cpp	2026-11-28 23:53:36.750786125 -0500
++++ W/cpp/src/refine.cpp	2026-11-28 23:53:36.786786236 -0500
+@@ -26,6 +26,7 @@
+ // guard, a pass also stops when a sweep ends on a partition already seen in that pass. Without a
+ // cycle the guard never fires, so it changes no result.
+ #include "detail.hpp"
++#include "par.hpp"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -228,21 +229,38 @@
+     if (k < 2) return stats;
+     Refiner r{a, b, tolerance};
+     const int top = k == 2 ? 1 : k - 2;
++    lex::par::Prof* pf = lex::par::prof();
++    const bool active = lex::par::cfg().refine_active;
+     auto run = [&](bool tie) { // sweeps until none applies; true if any move was applied
++        const auto q0 = lex::par::clk::now();
++        double seen_t = 0;
+         bool any = false;
++        std::vector<char> dirty(active ? top + 2 : 0, 1); // all windows unproven at the start of a run
+         std::set<std::vector<int>> seen; // partitions at the end of each sweep (cycle guard)
+         for (bool improved = true; improved;) {
+             if (!tie) ++stats.sweeps;
++            if (pf) { if (tie) ++pf->r_tie_sweeps; else ++pf->r_gain_sweeps; pf->r_windows += top; }
+             improved = false;
+             for (int x = top; x >= 1; --x) {
++                if (active && !dirty[x]) continue;
+                 if (r.window(x, tie)) {
++                    if (active) { // window y reads b[y-1..y+2]; a move at x rewrites b[x], b[x+1]
++                        for (int y = std::max(1, x - 2); y <= std::min(top, x + 2); ++y) dirty[y] = 1;
++                    }
+                     improved = any = true;
+                     ++stats.moves;
++                    if (pf) ++pf->r_moves;
+                     if (on_move) on_move(b);
+-                }
++                } else if (active) dirty[x] = 0;
++            }
++            if (improved) {
++                const auto s0 = lex::par::clk::now();
++                const bool fresh = seen.insert(b).second;
++                seen_t += lex::par::secs(s0, lex::par::clk::now());
++                if (!fresh) break; // cycle: only with extreme weight ratios
+             }
+-            if (improved && !seen.insert(b).second) break; // cycle: only with extreme weight ratios
+         }
++        if (pf) { (tie ? pf->r_tie : pf->r_gain) += lex::par::secs(q0, lex::par::clk::now()); pf->r_seen += seen_t; ++pf->r_runs; }
+         return any;
+     };
+     run(false);
+diff -ruN W_pristine/cpp/src/siggroup.hpp W/cpp/src/siggroup.hpp
+--- W_pristine/cpp/src/siggroup.hpp	2026-11-28 23:53:36.750786125 -0500
++++ W/cpp/src/siggroup.hpp	2026-11-28 23:53:36.790786247 -0500
+@@ -62,25 +62,18 @@
+     return g;
+ }
+ 
+-// Linear pass over a sorted array. For each group we compute the 5-sig key
+-// once, then consume the run of neighbours that share it:
+-//   * identical values (no key work),
+-//   * conservative interior of the same decimal decade: compare x against a
+-//     slightly shrunk upper bound of the nearbyint slot (no log10/pow),
+-//   * decade edges, zeros, and sign changes: fall back to sig_key.
+-// No hash table and no per-element key array. Groups match group_ref.
+-inline Groups group_fast(const std::vector<double>& sorted, int sig) {
+-    Groups g;
++// Runs the group_fast loop from group start `i` until the group start reaches or passes `stop`
++// (stop <= n). Appends one entry per group to g (g.start without the final sentinel) and returns
++// the end of the last group, which equals `stop` when `stop` is a group boundary of the serial
++// scan. A group is never cut at `stop`: its scan always runs on to its own end. With kSums = false
++// the long double sum / sumsq entries are not stored (cluster() never reads them); mean and w are
++// computed from the same left-to-right long double sum, so they are unchanged.
++template <bool kSums>
++inline std::size_t group_fast_run(const std::vector<double>& sorted, int sig, std::size_t i,
++                                  std::size_t stop, Groups& g) {
+     const std::size_t n = sorted.size();
+-    g.start.reserve(n / 8 + 2);
+-    g.mean.reserve(n / 8 + 2);
+-    g.w.reserve(n / 8 + 2);
+-    g.sum.reserve(n / 8 + 2);
+-    g.sumsq.reserve(n / 8 + 2);
+-
+     const double ninf = -__builtin_inf();
+-    std::size_t i = 0;
+-    while (i < n) {
++    while (i < stop) {
+         const double xi = sorted[i];
+         const double kk = sig_key(xi, sig);
+         const bool zero = (xi == 0.0);
+@@ -117,16 +110,37 @@
+         while (j < n && same_as(sorted[j])) {
+             const long double x = sorted[j];
+             s += x;
+-            qq += x * x;
++            if (kSums) qq += x * x;
+             ++j;
+         }
+         g.start.push_back(static_cast<int>(i));
+-        g.sum.push_back(s);
+-        g.sumsq.push_back(qq);
++        if (kSums) {
++            g.sum.push_back(s);
++            g.sumsq.push_back(qq);
++        }
+         g.mean.push_back(static_cast<double>(s / (j - i)));
+         g.w.push_back(static_cast<double>(j - i));
+         i = j;
+     }
++    return i;
++}
++
++// Linear pass over a sorted array. For each group we compute the 5-sig key
++// once, then consume the run of neighbours that share it:
++//   * identical values (no key work),
++//   * conservative interior of the same decimal decade: compare x against a
++//     slightly shrunk upper bound of the nearbyint slot (no log10/pow),
++//   * decade edges, zeros, and sign changes: fall back to sig_key.
++// No hash table and no per-element key array. Groups match group_ref.
++inline Groups group_fast(const std::vector<double>& sorted, int sig) {
++    Groups g;
++    const std::size_t n = sorted.size();
++    g.start.reserve(n / 8 + 2);
++    g.mean.reserve(n / 8 + 2);
++    g.w.reserve(n / 8 + 2);
++    g.sum.reserve(n / 8 + 2);
++    g.sumsq.reserve(n / 8 + 2);
++    group_fast_run<true>(sorted, sig, 0, n, g);
+     g.start.push_back(static_cast<int>(n));
+     return g;
+ }
+diff -ruN W_pristine/cpp/src/siggroup_par.hpp W/cpp/src/siggroup_par.hpp
+--- W_pristine/cpp/src/siggroup_par.hpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/src/siggroup_par.hpp	2026-11-28 23:53:36.802786285 -0500
+@@ -0,0 +1,153 @@
++// Thread-parallel 5-significant-digit grouping (internal; needs par.hpp, so it is kept out of
++// siggroup.hpp, which stays dependency-free for the R/Scala syncs).
++//
++// Result is bit-identical to siggroup::group_fast at any thread count. Method:
++//  1. Split [0, n) into nt equal parts. For each interior split point lo, find a candidate group
++//     start p >= lo by binary search for the first position whose sig_key differs from that of
++//     sorted[lo-1]. The search is only a heuristic for where the groups of the serial scan break.
++//  2. Every chunk runs the unchanged serial loop (group_fast_run) from its candidate start. Every
++//     group is therefore accumulated by one thread, left to right, from its own first element, so
++//     its long double sum / sumsq and its mean are the serial values bit for bit. No partial sums
++//     are ever combined.
++//  3. Verification, which makes the result exact whatever the heuristic did: chunk c ends at
++//     candidate c+1 only if the serial scan started at candidate c lands exactly on candidate c+1.
++//     By induction from position 0 the serial scan then passes through every candidate, so the
++//     concatenated chunks are the serial output. If any chunk overshoots, the whole call falls
++//     back to the serial group_fast (never expected: it needs a group that straddles a key change).
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <vector>
++
++#include "par.hpp"
++#include "siggroup.hpp"
++
++namespace siggroup {
++
++// Test hooks: how many group_fast_par calls ran in parallel / fell back to the serial scan after a
++// failed verification. Relaxed counters; they never influence the result.
++inline std::atomic<long>& par_calls() { static std::atomic<long> c{0}; return c; }
++inline std::atomic<long>& par_shifted() { static std::atomic<long> c{0}; return c; } // split points moved off the even split
++inline std::atomic<long>& par_fallbacks() { static std::atomic<long> c{0}; return c; }
++
++// keep_sums = false leaves out.sum / out.sumsq empty (cluster() never reads them); start, mean and
++// w are the same in both cases.
++inline Groups group_fast_par(const std::vector<double>& sorted, int sig, bool keep_sums) {
++    const std::size_t n = sorted.size();
++    auto serial = [&]() -> Groups {
++        if (keep_sums) return group_fast(sorted, sig);
++        Groups g;
++        g.start.reserve(n / 8 + 2);
++        g.mean.reserve(n / 8 + 2);
++        g.w.reserve(n / 8 + 2);
++        group_fast_run<false>(sorted, sig, 0, n, g);
++        g.start.push_back(static_cast<int>(n));
++        return g;
++    };
++    const int nt = lex::par::threads_for(n);
++    if (nt <= 1 || n < 2) return serial();
++    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
++
++    // Chunks. The work per element is very uneven (a 5-digit group costs a log10 and three pow, and
++    // sorted data packs most groups near zero), so there are several chunks per thread, handed out
++    // dynamically; the result does not depend on which thread takes which chunk.
++    const std::size_t floor_len = std::max<std::size_t>(1, lex::par::cfg().min_par / 2);
++    const int C = static_cast<int>(std::max<std::size_t>(
++        static_cast<std::size_t>(nt),
++        std::min<std::size_t>(static_cast<std::size_t>(nt) * 16, n / floor_len)));
++
++    // Candidate chunk starts.
++    std::vector<std::size_t> B;
++    B.reserve(static_cast<std::size_t>(C) + 1);
++    B.push_back(0);
++    {
++        std::vector<std::size_t> cand(static_cast<std::size_t>(C), 0);
++        pool.run(nt, [&](int t) {
++            for (int c = 1 + t; c < C; c += nt) {
++                std::size_t lo, hi;
++                lex::par::part(n, C, c, lo, hi);
++                if (lo == 0) continue;
++                const double xr = sorted[lo - 1];
++                const double kref = sig_key(xr, sig);
++                std::size_t a = lo, b = n; // first q in [lo, n] with key(q) != kref, or n
++                while (a < b) {
++                    const std::size_t mid = a + (b - a) / 2;
++                    const double xm = sorted[mid];
++                    if (xm == xr || sig_key(xm, sig) == kref) a = mid + 1; else b = mid;
++                }
++                cand[static_cast<std::size_t>(c)] = a;
++            }
++        });
++        for (int c = 1; c < C; ++c) {
++            B.push_back(cand[static_cast<std::size_t>(c)]);
++            std::size_t lo, hi;
++            lex::par::part(n, C, c, lo, hi);
++            if (cand[static_cast<std::size_t>(c)] != lo) par_shifted().fetch_add(1, std::memory_order_relaxed);
++        }
++        B.push_back(n);
++        std::sort(B.begin(), B.end());
++        B.erase(std::unique(B.begin(), B.end()), B.end());
++    }
++    const int m = static_cast<int>(B.size()) - 1;
++    if (m <= 1) return serial();
++
++    std::vector<Groups> part(static_cast<std::size_t>(m));
++    std::vector<char> ok(static_cast<std::size_t>(m), 0);
++    std::atomic<int> next{0};
++    pool.run(nt, [&](int) {
++        for (;;) {
++            const int c = next.fetch_add(1, std::memory_order_relaxed);
++            if (c >= m) break;
++            const std::size_t lo = B[static_cast<std::size_t>(c)], hi = B[static_cast<std::size_t>(c) + 1];
++            Groups& g = part[static_cast<std::size_t>(c)];
++            const std::size_t cap = (hi - lo) / 8 + 2;
++            g.start.reserve(cap);
++            g.mean.reserve(cap);
++            g.w.reserve(cap);
++            std::size_t end;
++            if (keep_sums) {
++                g.sum.reserve(cap);
++                g.sumsq.reserve(cap);
++                end = group_fast_run<true>(sorted, sig, lo, hi, g);
++            } else {
++                end = group_fast_run<false>(sorted, sig, lo, hi, g);
++            }
++            ok[static_cast<std::size_t>(c)] = (end == hi);
++        }
++    });
++    for (int c = 0; c < m; ++c)
++        if (!ok[static_cast<std::size_t>(c)]) { par_fallbacks().fetch_add(1, std::memory_order_relaxed); return serial(); }
++    par_calls().fetch_add(1, std::memory_order_relaxed);
++
++    // Concatenate in chunk order (exact prefix offsets).
++    std::vector<std::size_t> off(static_cast<std::size_t>(m) + 1, 0);
++    for (int c = 0; c < m; ++c)
++        off[static_cast<std::size_t>(c) + 1] = off[static_cast<std::size_t>(c)] + part[static_cast<std::size_t>(c)].w.size();
++    const std::size_t G = off[static_cast<std::size_t>(m)];
++    Groups out;
++    out.start.resize(G + 1);
++    out.mean.resize(G);
++    out.w.resize(G);
++    if (keep_sums) { out.sum.resize(G); out.sumsq.resize(G); }
++    next.store(0);
++    pool.run(nt, [&](int) {
++      for (;;) {
++        const int c = next.fetch_add(1, std::memory_order_relaxed);
++        if (c >= m) break;
++        const std::size_t o = off[static_cast<std::size_t>(c)];
++        const Groups& g = part[static_cast<std::size_t>(c)];
++        std::copy(g.start.begin(), g.start.end(), out.start.begin() + static_cast<std::ptrdiff_t>(o));
++        std::copy(g.mean.begin(), g.mean.end(), out.mean.begin() + static_cast<std::ptrdiff_t>(o));
++        std::copy(g.w.begin(), g.w.end(), out.w.begin() + static_cast<std::ptrdiff_t>(o));
++        if (keep_sums) {
++            std::copy(g.sum.begin(), g.sum.end(), out.sum.begin() + static_cast<std::ptrdiff_t>(o));
++            std::copy(g.sumsq.begin(), g.sumsq.end(), out.sumsq.begin() + static_cast<std::ptrdiff_t>(o));
++        }
++      }
++    });
++    out.start[G] = static_cast<int>(n);
++    return out;
++}
++
++} // namespace siggroup
+diff -ruN W_pristine/cpp/src/sort.cpp W/cpp/src/sort.cpp
+--- W_pristine/cpp/src/sort.cpp	2026-11-28 23:53:36.750786125 -0500
++++ W/cpp/src/sort.cpp	2026-11-29 00:04:56.216869447 -0500
+@@ -6,13 +6,52 @@
+ // Sorting with an O(n) sorted-input check, and canonical ordering so results do not depend on the
+ // input order or on the standard library's sort (see the tie-break rule in README.md).
+ #include "detail.hpp"
++#include "par.hpp"
++
++#if __has_include(<boost/sort/block_indirect_sort/block_indirect_sort.hpp>)
++#include <boost/sort/block_indirect_sort/block_indirect_sort.hpp>
++#define LEX_HAVE_BOOST_SORT 1
++#endif
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <utility>
+ 
+ namespace lex::detail {
+ 
++namespace {
++// Parallel path: same canonicalisation and sorted-input check, split into chunks, then
++// Boost.Sort block_indirect_sort. The result is the unique ascending arrangement of the multiset
++// (values are non-NaN and -0 is already canonicalised), so it is bit-identical to std::sort.
++bool sort_values_par(std::vector<double>& v) {
++    const std::size_t n = v.size();
++    const int nt = lex::par::threads_for(n);
++    double* p = v.data();
++    auto& pool = lex::par::shared_pool(lex::par::effective_threads());
++    pool.run(nt, [&](int t) {
++        std::size_t lo, hi;
++        lex::par::part(n, nt, t, lo, hi);
++        for (std::size_t i = lo; i < hi; ++i) p[i] = p[i] + 0.0;
++    });
++    std::atomic<bool> sorted{true};
++    pool.run(nt, [&](int t) {
++        std::size_t lo, hi;
++        lex::par::part(n, nt, t, lo, hi);
++        const std::size_t e = hi < n ? hi + 1 : hi; // include the boundary pair
++        if (!std::is_sorted(p + lo, p + e)) sorted.store(false, std::memory_order_relaxed);
++    });
++    if (sorted.load()) return false;
++#ifdef LEX_HAVE_BOOST_SORT
++    boost::sort::block_indirect_sort(v.begin(), v.end(), static_cast<std::uint32_t>(lex::par::effective_threads()));
++#else
++    std::sort(v.begin(), v.end()); // Boost.Sort not found at build time
++#endif
++    return true;
++}
++} // namespace
++
+ bool sort_values(std::vector<double>& v) {
++    if (lex::par::cfg().par_sort) return sort_values_par(v);
+     // -0.0 + 0.0 is +0.0 and every other value is unchanged, so -0 and +0 (which compare equal)
+     // become the same bits and the sorted array is fully determined by the input multiset.
+     for (double& x : v) x = x + 0.0;
+diff -ruN W_pristine/cpp/src/tuned_collapse.hpp W/cpp/src/tuned_collapse.hpp
+--- W_pristine/cpp/src/tuned_collapse.hpp	2026-11-28 23:53:36.750786125 -0500
++++ W/cpp/src/tuned_collapse.hpp	2026-11-28 23:53:36.794786260 -0500
+@@ -2,6 +2,7 @@
+ // Extracted from lex_stages.cpp so drivers can share it. Not part of lex1d.
+ #pragma once
+ #include "detail.hpp"
++#include "par.hpp"
+ #include <algorithm>
+ #include <string>
+ #include <vector>
+@@ -88,6 +89,7 @@
+     auto cost = [&](int x) { return a.merge_cost(a.start[prev[x]], a.start[x], a.start[next[x]]); };
+ 
+     auto heap_finish = [&](int& bins) {
++        const auto hf0 = lex::par::clk::now();
+         MinHeapDir heap(d);
+         for (int x = next[0]; x < d; x = next[x]) heap.append(x, cost(x));
+         heap.heapify();
+@@ -104,6 +106,7 @@
+             if (q < d && heap.has(q)) heap.update(q, cost(q));
+         }
+         if (stats) { stats->passes += 1; stats->merges_per_pass.push_back(merged); }
++        if (auto* pf = lex::par::prof()) { pf->c_heap += lex::par::secs(hf0, lex::par::clk::now()); pf->merges += merged; }
+     };
+ 
+     int bins = d;
+@@ -112,6 +115,7 @@
+     while (bins > target) {
+         const int need = bins - target;
+         if (need <= cutover) { heap_finish(bins); break; }
++        const auto r0 = lex::par::clk::now();
+         ids.clear();
+         costs.clear();
+         for (int x = next[0]; x < d; x = next[x]) {
+@@ -119,11 +123,13 @@
+             costs.push_back(cost(x));
+         }
+         if (ids.empty()) break;
++        const auto r1 = lex::par::clk::now();
+         tmp.assign(costs.begin(), costs.end());
+         const std::size_t qi = std::min(tmp.size() - 1,
+             static_cast<std::size_t>(q * static_cast<double>(tmp.size())));
+         std::nth_element(tmp.begin(), tmp.begin() + qi, tmp.end());
+         const double thr = tmp[qi];
++        const auto r2 = lex::par::clk::now();
+         int merged = 0;
+         bool skip = false;
+         for (std::size_t i = 0; i < ids.size() && bins > target; ++i) {
+@@ -139,14 +145,24 @@
+                 skip = true;
+             }
+         }
++        if (auto* pf = lex::par::prof()) {
++            const auto r3 = lex::par::clk::now();
++            pf->c_cost += lex::par::secs(r0, r1);
++            pf->c_thresh += lex::par::secs(r1, r2);
++            pf->c_merge += lex::par::secs(r2, r3);
++            pf->rounds++;
++            pf->merges += merged;
++        }
+         if (merged == 0) { heap_finish(bins); break; }
+         if (stats) { stats->passes += 1; stats->merges_per_pass.push_back(merged); }
+     }
+ 
++    const auto w0 = lex::par::clk::now();
+     std::vector<int> b(target + 1);
+     int j = 0;
+     for (int bin = 0; bin < d && j < target; bin = next[bin]) b[j++] = a.start[bin];
+     b[target] = a.n;
++    if (auto* pf = lex::par::prof()) pf->c_walk += lex::par::secs(w0, lex::par::clk::now());
+     return b;
+ }
+ 
+diff -ruN W_pristine/cpp/src/tuned_collapse_par.hpp W/cpp/src/tuned_collapse_par.hpp
+--- W_pristine/cpp/src/tuned_collapse_par.hpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/src/tuned_collapse_par.hpp	2026-11-29 00:04:56.220869460 -0500
+@@ -0,0 +1,311 @@
++// Thread-parallel tuned batch Collapse. Internal, not part of the public API.
++//
++// Produces exactly the bounds of tuned_collapse() (tuned_collapse.hpp) for every thread count.
++// Why each step is exact:
++//  * costs: every cost is a pure function of (atom, left atom, right atom); the active list is kept
++//    as a sorted array `ids`, so prev/next of ids[i] are ids[i-1] / ids[i+1] (0 / d at the ends),
++//    exactly what the stock linked list holds at the start of a round.
++//  * threshold: stock takes std::nth_element's qi-th value, which is the qi-th order statistic and so
++//    independent of the algorithm. We find the same order statistic with an exact radix select on the
++//    order-preserving bit pattern of the costs.
++//  * merge pass: stock walks ids in order, merging ids[i] if cost <= thr and the previous element was
++//    not merged. Inside a maximal run of consecutive cost<=thr elements it therefore merges offsets
++//    0, 2, 4, ... of the run. That depends only on run offsets, so chunks compute local flags and the
++//    leading run of each chunk is flipped when the run entering the chunk has odd length. The stock
++//    cap (stop once bins == target) keeps the first `need` merges in index order; we reproduce it by
++//    global merge rank. Merged atoms are never adjacent, so their linked-list edits are independent.
++//  * heap finish: strictly sequential (each pop changes the keys of its neighbours), so it stays
++//    serial. It runs on a compact copy of the active list; node order equals atom-id order, so the
++//    (cost, id) tie-break is unchanged.
++// A NaN cost (not reachable with finite data) falls back to the stock routine.
++#pragma once
++#include "detail.hpp"
++#include "par.hpp"
++#include "tuned_collapse.hpp"
++
++#include <cstdint>
++#include <cstring>
++#include <stdexcept>
++#include <vector>
++
++namespace lex::par {
++
++inline std::uint64_t okey(double x) {
++    std::uint64_t u;
++    std::memcpy(&u, &x, 8);
++    return (u >> 63) ? ~u : (u | (1ull << 63));
++}
++inline double fromkey(std::uint64_t k) {
++    const std::uint64_t u = (k >> 63) ? (k & ~(1ull << 63)) : ~k;
++    double x;
++    std::memcpy(&x, &u, 8);
++    return x;
++}
++
++// k-th smallest (0-based) of keys[0..m) where hist0 holds the 16-bit top-digit counts of all keys.
++// Exact: narrows to the digit bucket holding rank k, then repeats on the survivors.
++inline double radix_select(Pool& pool, const double* c, std::size_t m, std::size_t k,
++                           const std::vector<std::uint32_t>& hist0) {
++    std::size_t cum = 0;
++    unsigned b = 0;
++    for (; b < 65536; ++b) {
++        if (cum + hist0[b] > k) break;
++        cum += hist0[b];
++    }
++    if (b >= 65536) throw std::logic_error("lex1dx: radix_select bucket overflow");
++    std::size_t r = k - cum; // rank inside bucket b
++    int shift = 48;
++    // filter level 0 from the raw doubles
++    std::vector<std::uint64_t> cand;
++    {
++        const int nt = threads_for(m);
++        std::vector<std::vector<std::uint64_t>> loc(static_cast<std::size_t>(nt));
++        pool.run(nt, [&](int t) {
++            std::size_t lo, hi;
++            part(m, nt, t, lo, hi);
++            auto& v = loc[static_cast<std::size_t>(t)];
++            for (std::size_t i = lo; i < hi; ++i) {
++                const std::uint64_t key = okey(c[i]);
++                if ((key >> 48) == b) v.push_back(key);
++            }
++        });
++        std::size_t tot = 0;
++        for (auto& v : loc) tot += v.size();
++        cand.reserve(tot);
++        for (auto& v : loc) cand.insert(cand.end(), v.begin(), v.end());
++    }
++    std::vector<std::uint32_t> h(65536);
++    while (cand.size() > 20000 && shift > 0) {
++        shift -= 16;
++        if (Prof* pf = prof()) pf->cov_deep++;
++        const std::size_t n = cand.size();
++        const int nt = threads_for(n);
++        std::vector<std::vector<std::uint32_t>> lh(static_cast<std::size_t>(nt), std::vector<std::uint32_t>(65536, 0));
++        pool.run(nt, [&](int t) {
++            std::size_t lo, hi;
++            part(n, nt, t, lo, hi);
++            auto& hh = lh[static_cast<std::size_t>(t)];
++            for (std::size_t i = lo; i < hi; ++i) ++hh[(cand[i] >> shift) & 0xFFFF];
++        });
++        std::fill(h.begin(), h.end(), 0u);
++        for (auto& hh : lh)
++            for (std::size_t i = 0; i < 65536; ++i) h[i] += hh[i];
++        std::size_t cu = 0;
++        unsigned bb = 0;
++        for (; bb < 65536; ++bb) {
++            if (cu + h[bb] > r) break;
++            cu += h[bb];
++        }
++        r -= cu;
++        std::vector<std::vector<std::uint64_t>> loc(static_cast<std::size_t>(nt));
++        pool.run(nt, [&](int t) {
++            std::size_t lo, hi;
++            part(n, nt, t, lo, hi);
++            auto& v = loc[static_cast<std::size_t>(t)];
++            for (std::size_t i = lo; i < hi; ++i)
++                if (((cand[i] >> shift) & 0xFFFF) == bb) v.push_back(cand[i]);
++        });
++        std::size_t tot = 0;
++        for (auto& v : loc) tot += v.size();
++        std::vector<std::uint64_t> nc;
++        nc.reserve(tot);
++        for (auto& v : loc) nc.insert(nc.end(), v.begin(), v.end());
++        cand.swap(nc);
++    }
++    if (cand.empty() || r >= cand.size()) throw std::logic_error("lex1dx: radix_select empty candidate set");
++    std::nth_element(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(r), cand.end());
++    return fromkey(cand[r]);
++}
++
++static std::vector<int> par_tuned_collapse(const lex::detail::Atoms& a, int target,
++                                           CollapseStats* stats = nullptr) {
++    Prof* pf = prof();
++    const int d = a.d;
++    const int nthreads = effective_threads();
++    Pool& pool = shared_pool(nthreads);
++    const int cutover = 16384;
++    const double q = 0.75;
++
++    const std::size_t m0 = static_cast<std::size_t>(d) - 1;
++    Buf<int> ids(m0), ids2(m0);
++    Buf<double> costs(m0);
++    Buf<std::uint8_t> flags(m0);
++    std::size_t m = m0;
++    {
++        auto t0 = clk::now();
++        const int nt = threads_for(m);
++        pool.run(nt, [&](int t) {
++            std::size_t lo, hi;
++            part(m, nt, t, lo, hi);
++            for (std::size_t i = lo; i < hi; ++i) ids[i] = static_cast<int>(i) + 1;
++        });
++        if (pf) pf->c_cost += secs(t0, clk::now());
++    }
++    std::vector<std::vector<std::uint32_t>> lh(static_cast<std::size_t>(nthreads), std::vector<std::uint32_t>(65536));
++    std::vector<std::uint32_t> hist0(65536);
++
++    int bins = d;
++    bool run_heap = false;
++    while (bins > target) {
++        const int need = bins - target;
++        if (need <= cutover) { run_heap = true; break; }
++        if (m == 0) break;
++        const int nt = threads_for(m);
++
++        // 1. adjacent merge costs + top-digit histogram (fused)
++        auto t0 = clk::now();
++        std::vector<int> nanflag(static_cast<std::size_t>(nt), 0);
++        pool.run(nt, [&](int t) {
++            std::size_t lo, hi;
++            part(m, nt, t, lo, hi);
++            auto& hh = lh[static_cast<std::size_t>(t)];
++            std::fill(hh.begin(), hh.end(), 0u);
++            int nan = 0;
++            for (std::size_t i = lo; i < hi; ++i) {
++                const int x = ids[i];
++                const int p = i ? ids[i - 1] : 0;
++                const int nx = i + 1 < m ? ids[i + 1] : d;
++                const double cv = a.merge_cost(a.start[p], a.start[x], a.start[nx]);
++                costs[i] = cv;
++                if (cv != cv) nan = 1;
++                ++hh[okey(cv) >> 48];
++            }
++            nanflag[static_cast<std::size_t>(t)] = nan;
++        });
++        for (int f : nanflag)
++            if (f) return tuned_collapse(a, target, stats); // not reachable for finite input
++        auto t1 = clk::now();
++
++        // 2. threshold: the qi-th order statistic, same value as nth_element
++        std::fill(hist0.begin(), hist0.end(), 0u);
++        for (int t = 0; t < nt; ++t)
++            for (std::size_t i = 0; i < 65536; ++i) hist0[i] += lh[static_cast<std::size_t>(t)][i];
++        const std::size_t qi = std::min(m - 1, static_cast<std::size_t>(q * static_cast<double>(m)));
++        const double thr = radix_select(pool, costs.data(), m, qi, hist0);
++        auto t2 = clk::now();
++
++        // 3. merge flags per chunk (local runs), then fix-up across chunks
++        std::vector<std::size_t> lead(static_cast<std::size_t>(nt)), cnt(static_cast<std::size_t>(nt)),
++            trail(static_cast<std::size_t>(nt)), clen(static_cast<std::size_t>(nt));
++        pool.run(nt, [&](int t) {
++            std::size_t lo, hi;
++            part(m, nt, t, lo, hi);
++            std::size_t run_len = 0, c = 0, ld = hi - lo;
++            bool lead_done = false;
++            for (std::size_t i = lo; i < hi; ++i) {
++                if (costs[i] <= thr) {
++                    const bool mg = !(run_len & 1);
++                    flags[i] = mg;
++                    c += mg;
++                    ++run_len;
++                } else {
++                    flags[i] = 0;
++                    if (!lead_done) { ld = i - lo; lead_done = true; }
++                    run_len = 0;
++                }
++            }
++            lead[static_cast<std::size_t>(t)] = ld;
++            cnt[static_cast<std::size_t>(t)] = c;
++            trail[static_cast<std::size_t>(t)] = run_len;
++            clen[static_cast<std::size_t>(t)] = hi - lo;
++        });
++        std::vector<char> flip(static_cast<std::size_t>(nt), 0);
++        std::vector<std::size_t> before(static_cast<std::size_t>(nt) + 1, 0), off(static_cast<std::size_t>(nt) + 1, 0);
++        const std::size_t cap = static_cast<std::size_t>(need);
++        {
++            std::size_t carry = 0, rank = 0, outpos = 0;
++            for (int t = 0; t < nt; ++t) {
++                const auto ti = static_cast<std::size_t>(t);
++                const bool allT = lead[ti] == clen[ti];
++                flip[ti] = (carry & 1) ? 1 : 0;
++                std::size_t c = cnt[ti];
++                if (flip[ti]) c -= (lead[ti] & 1);
++                before[ti] = rank;
++                const std::size_t removed = std::min(rank + c, cap) - std::min(rank, cap);
++                off[ti] = outpos;
++                outpos += clen[ti] - removed;
++                rank += c;
++                if (pf) { pf->cov_flip += flip[ti]; pf->cov_allT += allT; }
++                carry = allT ? carry + clen[ti] : trail[ti];
++            }
++            before[static_cast<std::size_t>(nt)] = rank;
++            off[static_cast<std::size_t>(nt)] = outpos;
++        }
++        const std::size_t total = before[static_cast<std::size_t>(nt)];
++        const std::size_t applied = std::min(total, cap);
++        if (pf && total > cap) pf->cov_trunc++;
++        auto t3 = clk::now();
++
++        // 4. compaction of the active list, in order
++        if (applied > 0) {
++            pool.run(nt, [&](int t) {
++                const auto ti = static_cast<std::size_t>(t);
++                std::size_t lo, hi;
++                part(m, nt, t, lo, hi);
++                std::size_t rank = before[ti], w = off[ti];
++                const std::size_t lead_end = lo + lead[ti];
++                const bool fl = flip[ti];
++                for (std::size_t i = lo; i < hi; ++i) {
++                    bool mg = flags[i];
++                    if (fl && i < lead_end) mg = !mg;
++                    if (mg) {
++                        if (rank < cap) { ++rank; continue; }
++                        ++rank;
++                    }
++                    ids2[w++] = ids[i];
++                }
++            });
++            std::swap(ids, ids2);
++            m = off[static_cast<std::size_t>(nt)];
++        }
++        auto t4 = clk::now();
++        if (pf) {
++            pf->c_cost += secs(t0, t1);
++            pf->c_thresh += secs(t1, t2);
++            pf->c_merge += secs(t2, t3);
++            pf->c_compact += secs(t3, t4);
++        }
++        if (applied == 0) { run_heap = true; break; }
++        bins -= static_cast<int>(applied);
++        if (pf) { pf->rounds++; pf->merges += static_cast<long long>(applied); }
++        if (stats) { stats->passes += 1; stats->merges_per_pass.push_back(static_cast<int>(applied)); }
++    }
++
++    // heap finish on a compact copy: node 0 is atom 0, node j >= 1 is atom ids[j-1], node m+1 is the end
++    auto h0 = clk::now();
++    std::vector<int> S(m + 2);
++    for (std::size_t j = 0; j <= m; ++j) S[j] = a.start[j == 0 ? 0 : ids[j - 1]];
++    S[m + 1] = a.n;
++    std::vector<int> prv(m + 2), nxt(m + 2);
++    for (std::size_t j = 0; j < m + 2; ++j) { prv[j] = static_cast<int>(j) - 1; nxt[j] = static_cast<int>(j) + 1; }
++    const int end = static_cast<int>(m) + 1;
++    if (run_heap) {
++        auto cost = [&](int x) { return a.merge_cost(S[prv[x]], S[x], S[nxt[x]]); };
++        MinHeapDir heap(static_cast<int>(m) + 2);
++        for (int x = 1; x < end; ++x) heap.append(x, cost(x));
++        heap.heapify();
++        int merged = 0;
++        while (bins > target && heap.size() > 0) {
++            const int x = heap.pop();
++            if (prv[x] < 0 || nxt[prv[x]] != x) continue;
++            const int p = prv[x], qq = nxt[x];
++            nxt[p] = qq;
++            if (qq < end) prv[qq] = p;
++            --bins;
++            ++merged;
++            if (p > 0 && heap.has(p)) heap.update(p, cost(p));
++            if (qq < end && heap.has(qq)) heap.update(qq, cost(qq));
++        }
++        if (stats) { stats->passes += 1; stats->merges_per_pass.push_back(merged); }
++        if (pf) pf->merges += merged;
++    }
++    auto h1 = clk::now();
++    std::vector<int> b(static_cast<std::size_t>(target) + 1);
++    int j = 0;
++    for (int node = 0; node < end && j < target; node = nxt[node]) b[static_cast<std::size_t>(j++)] = S[node];
++    b[static_cast<std::size_t>(target)] = a.n;
++    if (pf) { pf->c_heap += secs(h0, h1); pf->c_walk += secs(h1, clk::now()); }
++    return b;
++}
++
++} // namespace lex::par
+diff -ruN W_pristine/cpp/stress/run_sanitizers.sh W/cpp/stress/run_sanitizers.sh
+--- W_pristine/cpp/stress/run_sanitizers.sh	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/stress/run_sanitizers.sh	2026-11-29 00:04:18.852754885 -0500
+@@ -0,0 +1,47 @@
++#!/usr/bin/env bash
++# Sanitizer pass over the unit tests and the parallel-path tests.
++# usage: bash cpp/stress/run_sanitizers.sh asan|tsan [output-dir]
++#   asan = -fsanitize=address,undefined (halts on the first report); tsan = -fsanitize=thread.
++# Needs g++ or clang++ (CXX) and Boost.Sort headers on the include path (BOOST_SORT_INC), as the library does.
++set -u
++CFG=${1:?usage: run_sanitizers.sh asan|tsan [output-dir]}
++HERE=$(cd "$(dirname "$0")" && pwd)
++L=$(cd "$HERE/../.." && pwd)
++CXX=${CXX:-g++}
++O=${2:-$PWD/sanitizers_$CFG}; B=$O/build
++rm -rf "$O"; mkdir -p "$B"
++case $CFG in
++  asan) SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
++        export ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ;;
++  tsan) SAN="-fsanitize=thread"; export TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 ;;
++  *) echo "unknown config $CFG" >&2; exit 2 ;;
++esac
++FLAGS="-std=c++17 -O1 -g -ffp-contract=off -pthread $SAN"
++{ date; uname -a; $CXX --version | head -1; echo "FLAGS=$FLAGS"; echo "tree=$L"; } > "$O/env.txt"
++SRCS=$(ls "$L"/cpp/src/*.cpp "$L"/third_party/kmeans1d/*.cpp)
++INC="-I$L/cpp/include -I$L/cpp/src -I$L/third_party/kmeans1d ${BOOST_SORT_INC:+-I$BOOST_SORT_INC}"
++objs=""
++for f in $SRCS; do o=$B/$(basename "$f" .cpp).o; $CXX $FLAGS $INC -c "$f" -o "$o" & objs="$objs $o"; done; wait
++ar rcs "$B/liblex1dx.a" $objs || { echo "BUILD FAIL lib" >> "$O/summary.txt"; exit 2; }
++for t in edge quality agree review pool_ex pool_ctor_fail prof_isolation weighted_guard; do
++  $CXX $FLAGS $INC "$L/cpp/tests/test_$t.cpp" "$B/liblex1dx.a" -ldl -o "$B/test_$t" &
++done
++for t in stress_refine stress_collapse; do $CXX $FLAGS $INC "$L/cpp/stress/$t.cpp" "$B/liblex1dx.a" -o "$B/$t" & done
++wait
++run() { # name timeout_s cmd...
++  local name=$1 to=$2; shift 2; local s=$(date +%s)
++  timeout "$to" "$@" > "$O/$name.log" 2>&1; local rc=$?
++  local san=$(grep -c -E "ERROR: (AddressSanitizer|LeakSanitizer)|runtime error:|WARNING: ThreadSanitizer" "$O/$name.log")
++  echo "$name exit=$rc wall=$(( $(date +%s)-s ))s sanitizer_reports=$san" >> "$O/summary.txt"
++}
++# unit tests at 8 threads with every parallel path on and a minimum parallel size of 1
++for t in edge quality agree review; do
++  LEX1DX_PAR_THREADS=8 LEX1DX_PAR_SORT=1 LEX1DX_PAR_COLLAPSE=1 LEX1DX_PAR_MISC=1 LEX1DX_PAR_MINPAR=1 run "test_${t}_t8" 3600 "$B/test_$t"
++done
++run test_pool_ex 600 "$B/test_pool_ex"
++run test_pool_ctor_fail 900 "$B/test_pool_ctor_fail"
++run test_prof_isolation 1800 "$B/test_prof_isolation"
++run test_weighted_guard 600 "$B/test_weighted_guard"
++run stress_refine 3600 "$B/stress_refine"
++[ "$CFG" = asan ] && run stress_collapse 3600 "$B/stress_collapse"
++echo DONE >> "$O/summary.txt"
+diff -ruN W_pristine/cpp/stress/stress_cluster.cpp W/cpp/stress/stress_cluster.cpp
+--- W_pristine/cpp/stress/stress_cluster.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/stress/stress_cluster.cpp	2026-11-28 23:59:42.443907383 -0500
+@@ -0,0 +1,135 @@
++// cluster()-level identity stress: all parallel switches off (stock code paths) vs on, over data
++// shapes, k, Collapse targets (coarse_groups), modes (Tuned / Sig5), weighted input, thread counts.
++#include "lex1dx/lex1dx.hpp"
++#include "par.hpp"
++#include "detail.hpp"
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#include <iostream>
++#include <string>
++#include <stdexcept>
++#include <random>
++
++static std::vector<double> gen(int kind, std::size_t n, std::mt19937_64& rng) {
++    std::vector<double> v(n);
++    std::normal_distribution<double> nd(0, 1);
++    std::uniform_real_distribution<double> ud(0, 1);
++    for (std::size_t i = 0; i < n; ++i) {
++        switch (kind) {
++        case 0: v[i] = nd(rng); break;
++        case 1: v[i] = ud(rng); break;
++        case 2: v[i] = std::floor(nd(rng) * 3000) / 100.0; break;
++        case 3: v[i] = std::exp(2 * nd(rng)); break;
++        case 4: v[i] = (i % 3 == 0) ? 0.0 : -0.0 + ud(rng) * 1e-3; break; // zeros of both signs
++        default: v[i] = static_cast<double>(i % 977); break;
++        }
++    }
++    if (kind == 4) for (std::size_t i = 0; i < n; i += 5) v[i] = -0.0;
++    // unsorted input exercises the sort path
++    return v;
++}
++
++static bool same(const lex1dx::Result& a, const lex1dx::Result& b) {
++    return a.bounds == b.bounds && a.sizes == b.sizes && std::memcmp(&a.sse, &b.sse, 8) == 0 &&
++           a.centers.size() == b.centers.size() &&
++           std::memcmp(a.centers.data(), b.centers.data(), a.centers.size() * 8) == 0 &&
++           std::memcmp(a.upper.data(), b.upper.data(), a.upper.size() * 8) == 0 && a.sweeps == b.sweeps &&
++           a.moves == b.moves && a.D == b.D && a.Dprime == b.Dprime && a.solver_used == b.solver_used;
++}
++
++template <class V> static bool same_vec(const V& a, const V& b) {
++    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
++}
++
++// Atoms built serially vs in parallel: every member bit for bit.
++static long stress_atoms(std::mt19937_64& rng, long& bad) {
++    long cases = 0;
++    for (int kind = 0; kind <= 5; ++kind)
++        for (std::size_t n : {1u, 2u, 3u, 100u, 5000u, 70000u, 300000u}) {
++            auto v = gen(kind, n, rng);
++            for (double& x : v) x = x + 0.0;
++            std::sort(v.begin(), v.end());
++            auto& c = lex::par::cfg();
++            c.par_misc = false; c.threads = 1; c.min_par = 1u << 15;
++            lex::detail::Atoms ref(v, 0.0);
++            for (int t : {1, 2, 3, 5, 8, 13})
++                for (std::size_t mp : {std::size_t(1), std::size_t(64), std::size_t(5000)}) {
++                    c.par_misc = true; c.threads = t; c.min_par = mp;
++                    lex::detail::Atoms got(v, 0.0);
++                    ++cases;
++                    const bool ok = same_vec(ref.sorted, got.sorted) && same_vec(ref.atom_id, got.atom_id) &&
++                                    same_vec(ref.start, got.start) && same_vec(ref.value, got.value) &&
++                                    same_vec(ref.prefix_hi, got.prefix_hi) && same_vec(ref.prefix_lo, got.prefix_lo) &&
++                                    std::memcmp(&ref.center, &got.center, 8) == 0 &&
++                                    std::memcmp(&ref.mean_naive, &got.mean_naive, 8) == 0 && ref.d == got.d && ref.n == got.n;
++                    if (!ok) { ++bad; std::cout << "ATOMS MISMATCH kind=" << kind << " n=" << n << " t=" << t << " mp=" << mp << "\n"; }
++                }
++        }
++    return cases;
++}
++
++int main() {
++    std::mt19937_64 rng(777);
++    long cases = 0, bad = 0;
++    { long ac = stress_atoms(rng, bad); std::cout << "atoms cases=" << ac << "\n"; cases += ac; }
++    lex::par::Prof cov;
++    for (int kind = 0; kind <= 5; ++kind)
++        for (std::size_t n : {3000u, 50000u, 200000u}) {
++            const auto v = gen(kind, n, rng);
++            std::vector<double> w(n);
++            std::uniform_real_distribution<double> ud(0.1, 3);
++            for (auto& x : w) x = ud(rng);
++            for (int k : {2, 16, 100, 256}) {
++                for (std::size_t M : {0u, 64u, 500u, 2000u, 20000u}) {
++                    for (int wt = 0; wt < 2; ++wt)
++                        for (int mode = 0; mode < 2; ++mode) {
++                            lex1dx::Options o;
++                            o.coarse_groups = M;
++                            o.mode = mode ? lex1dx::Mode::Sig5 : lex1dx::Mode::Tuned;
++                            auto& c = lex::par::cfg();
++                            c.threads = 1; c.par_sort = false; c.par_collapse = false; c.par_misc = false; c.min_par = 1u << 15;
++                            lex::par::prof() = nullptr;
++                            const auto ref = wt ? lex1dx::cluster(v.data(), n, k, w.data(), o) : lex1dx::cluster(v.data(), n, k, o);
++                            for (int t : {1, 2, 3, 8})
++                                for (std::size_t mp : {std::size_t(1), std::size_t(64)}) {
++                                    c.threads = t; c.par_sort = true; c.par_collapse = true; c.par_misc = true; c.min_par = mp;
++                                    lex::par::prof() = &cov;
++                                    const auto got = wt ? lex1dx::cluster(v.data(), n, k, w.data(), o) : lex1dx::cluster(v.data(), n, k, o);
++                                    ++cases;
++                                    if (!same(ref, got)) {
++                                        ++bad;
++                                        std::cout << "MISMATCH kind=" << kind << " n=" << n << " k=" << k << " M=" << M
++                                                  << " weighted=" << wt << " mode=" << mode << " threads=" << t << " minpar=" << mp << "\n";
++                                    }
++                                }
++                        }
++                }
++            }
++        }
++    // error path: the lowest non-finite index is reported, whatever the thread count
++    {
++        auto& c = lex::par::cfg();
++        std::vector<double> v(100000, 1.5);
++        for (std::size_t i = 0; i < v.size(); ++i) v[i] = static_cast<double>(i % 977);
++        for (std::size_t pos : {std::size_t(0), std::size_t(1), std::size_t(33333), std::size_t(99999)})
++            for (double bad_val : {std::nan(""), HUGE_VAL, -HUGE_VAL}) {
++                auto w = v; w[pos] = bad_val; w[99999] = std::nan("");
++                std::string want;
++                c.par_misc = false; c.threads = 1;
++                try { lex1dx::cluster(w.data(), w.size(), 8); } catch (const std::invalid_argument& e) { want = e.what(); }
++                for (int t : {1, 2, 3, 8})
++                    for (std::size_t mp : {std::size_t(1), std::size_t(64)}) {
++                        c.par_misc = true; c.threads = t; c.min_par = mp;
++                        std::string got;
++                        try { lex1dx::cluster(w.data(), w.size(), 8); } catch (const std::invalid_argument& e) { got = e.what(); }
++                        ++cases;
++                        if (got != want || want.empty()) { ++bad; std::cout << "ERRMSG MISMATCH pos=" << pos << " t=" << t << "\n"; }
++                    }
++            }
++    }
++    std::cout << "coverage: truncated_rounds=" << cov.cov_trunc << " flipped_chunks=" << cov.cov_flip
++              << " rounds=" << cov.rounds << "\n";
++    std::cout << "cases=" << cases << " mismatches=" << bad << "\n";
++    return bad != 0;
++}
+diff -ruN W_pristine/cpp/stress/stress_collapse.cpp W/cpp/stress/stress_collapse.cpp
+--- W_pristine/cpp/stress/stress_collapse.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/stress/stress_collapse.cpp	2026-11-28 23:59:42.443907383 -0500
+@@ -0,0 +1,69 @@
++// Collapse-level identity stress test: tuned_collapse (stock) vs par_tuned_collapse on many shapes,
++// thread counts and chunk sizes. Compares bounds and merges-per-pass.
++#include "detail.hpp"
++#include "par.hpp"
++#include "tuned_collapse.hpp"
++#include "tuned_collapse_par.hpp"
++#include <cmath>
++#include <iostream>
++#include <random>
++
++using lex::detail::Atoms;
++
++static std::vector<double> gen(int kind, std::size_t n, std::mt19937_64& rng) {
++    std::vector<double> v(n);
++    std::normal_distribution<double> nd(0, 1);
++    std::uniform_real_distribution<double> ud(0, 1);
++    std::uniform_int_distribution<int> id(0, 40);
++    for (std::size_t i = 0; i < n; ++i) {
++        switch (kind) {
++        case 0: v[i] = nd(rng); break;
++        case 1: v[i] = ud(rng); break;
++        case 2: v[i] = static_cast<double>(i); break;               // equal costs everywhere (all ties)
++        case 3: v[i] = static_cast<double>(i % 1000) * 0.001 + (i / 1000) * 1e-9; break; // plateau structure
++        case 4: v[i] = std::floor(nd(rng) * 2000) / 100.0; break;   // lattice, many duplicates
++        case 5: v[i] = (i % 2) ? 1.0 + 1e-6 * ud(rng) : -1.0 + 1e-6 * ud(rng); break; // two clumps
++        case 6: v[i] = std::exp(3 * nd(rng)); break;                // heavy tail
++        default: v[i] = id(rng) + 0.0; break;                       // 41 distinct
++        }
++    }
++    std::sort(v.begin(), v.end());
++    return v;
++}
++
++int main() {
++    std::mt19937_64 rng(12345);
++    long cases = 0, bad = 0;
++    lex::par::Prof cov;
++    lex::par::prof() = &cov;
++    const int thr_list[] = {1, 2, 3, 4, 5, 7, 8, 13};
++    const std::size_t minpar_list[] = {1, 7, 64, 1000};
++    for (int kind = 0; kind <= 7; ++kind) {
++        for (std::size_t n : {2000u, 20000u, 40000u, 100000u, 300000u}) {
++            auto v = gen(kind, n, rng);
++            // dedupe only for the atom build: Atoms groups equal values itself
++            Atoms a(v, 0.0);
++            if (a.d < 20) continue;
++            for (int target : {1, 2, 17, 500, 4096, 20000, 30000, 99999}) {
++                if (target >= a.d) continue;
++                CollapseStats s0;
++                auto ref = tuned_collapse(a, target, &s0);
++                for (int t : thr_list) for (std::size_t mp : minpar_list) {
++                    lex::par::cfg().threads = t;
++                    lex::par::cfg().min_par = mp;
++                    CollapseStats s1;
++                    auto got = lex::par::par_tuned_collapse(a, target, &s1);
++                    ++cases;
++                    if (got != ref || s1.merges_per_pass != s0.merges_per_pass) {
++                        ++bad;
++                        std::cout << "MISMATCH kind=" << kind << " n=" << n << " d=" << a.d << " target=" << target
++                                  << " threads=" << t << " minpar=" << mp << "\n";
++                    }
++                }
++            }
++        }
++    }
++    std::cout << "coverage: truncated_rounds=" << cov.cov_trunc << " flipped_chunks=" << cov.cov_flip << " all_T_chunks=" << cov.cov_allT << " deep_radix_levels=" << cov.cov_deep << "\n";
++    std::cout << "cases=" << cases << " mismatches=" << bad << "\n";
++    return bad != 0;
++}
+diff -ruN W_pristine/cpp/stress/stress_refine.cpp W/cpp/stress/stress_refine.cpp
+--- W_pristine/cpp/stress/stress_refine.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/stress/stress_refine.cpp	2026-11-28 23:59:42.443907383 -0500
+@@ -0,0 +1,47 @@
++// Refine with exact active-set skipping vs stock order: identical move trace, bounds, sweeps, moves.
++#include "detail.hpp"
++#include "par.hpp"
++#include <algorithm>
++#include <cstdio>
++#include <random>
++using namespace lex::detail;
++int main() {
++    long cases = 0, bad = 0, withties = 0;
++    for (int seed = 0; seed < 1500; ++seed) {
++        std::mt19937_64 g(1000 + seed);
++        int dist = seed % 6;
++        std::size_t n = 20 + g() % 40000;
++        std::vector<double> v(n), w;
++        std::normal_distribution<double> nd; std::uniform_real_distribution<double> ud;
++        for (auto& x : v) {
++            if (dist == 0) x = nd(g);
++            else if (dist == 1) x = ud(g);
++            else if (dist == 2) x = double(g() % 50);          // heavy duplicates / ties
++            else if (dist == 3) x = std::round(nd(g) * 20) / 4;  // discrete normal
++            else if (dist == 4) x = std::exp(nd(g) * 2);       // heavy tail
++            else x = double(g() % 5) * (g() % 2 ? 1 : 1e-3);   // few atoms
++        }
++        std::sort(v.begin(), v.end());
++        bool weighted = seed % 4 == 3;
++        if (weighted) { w.resize(n); for (auto& x : w) x = 0.5 + ud(g) * (seed % 8 == 3 ? 1e6 : 3); }
++        Atoms a = weighted ? Atoms(v, w, 0.0) : Atoms(v, 0.0);
++        int natoms = 0; { auto d = v; natoms = int(std::unique(d.begin(), d.end()) - d.begin()); }
++        int k = 2 + int(g() % 200); if (k > natoms) k = std::max(2, natoms);
++        if (natoms < 2) continue;
++        std::vector<int> b0 = collapse(a, k);
++        double tol = (seed % 3 == 0) ? 1e-9 : 1e-12;
++        std::vector<std::vector<int>> t[2]; std::vector<int> bb[2]; RefineStats st[2];
++        for (int act = 0; act < 2; ++act) {
++            lex::par::cfg().refine_active = act;
++            bb[act] = b0;
++            st[act] = refine(a, bb[act], tol, [&](const std::vector<int>& x) { t[act].push_back(x); });
++        }
++        ++cases;
++        if (bb[0] != bb[1] || t[0] != t[1] || st[0].moves != st[1].moves || st[0].sweeps != st[1].sweeps) {
++            ++bad; std::printf("MISMATCH seed=%d dist=%d n=%zu k=%d weighted=%d\n", seed, dist, n, k, weighted);
++        }
++        if (dist == 2 || dist == 5) ++withties;
++    }
++    std::printf("refine stress: %ld cases, %ld mismatches (%ld tie-heavy)\n", cases, bad, withties);
++    return bad != 0;
++}
+diff -ruN W_pristine/cpp/stress/stress_sig5.cpp W/cpp/stress/stress_sig5.cpp
+--- W_pristine/cpp/stress/stress_sig5.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/stress/stress_sig5.cpp	2026-11-28 23:59:42.443907383 -0500
+@@ -0,0 +1,220 @@
++// Sig5 atoms identity stress: serial (all parallel switches off) vs parallel at several thread counts.
++//  A. siggroup::group_fast vs group_fast_par (start / w / mean always; sum / sumsq with keep_sums).
++//  B. weighted precision-0 Atoms, serial constructor vs parallel constructor, every member.
++//  C. cluster() in Sig5 mode (plain and weighted, unsorted input, precision fallback), full Result.
++#include "lex1dx/lex1dx.hpp"
++#include "par.hpp"
++#include "detail.hpp"
++#include "siggroup_par.hpp"
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <iostream>
++#include <limits>
++#include <map>
++#include <random>
++#include <string>
++
++using Vec = std::vector<double>;
++static long g_cases = 0, g_bad = 0;
++static long g_fb_denormal = 0, g_fb_other = 0; // verification fallbacks, by input kind (kind 8 = denormals)
++static void note_fb(int kind, long before) {
++    const long d = siggroup::par_fallbacks().load() - before;
++    (kind == 8 ? g_fb_denormal : g_fb_other) += d;
++}
++
++template <class V> static bool same_vec(const V& a, const V& b) {
++    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
++}
++static bool same_ld(const std::vector<long double>& a, const std::vector<long double>& b) {
++    if (a.size() != b.size()) return false; // value compare: x87 long double has padding bytes
++    for (std::size_t i = 0; i < a.size(); ++i) if (!(a[i] == b[i])) return false;
++    return true;
++}
++static bool same_d(double a, double b) { return std::memcmp(&a, &b, 8) == 0; }
++
++// ---- generators of unsorted input --------------------------------------------------------------
++static const int kKinds = 16;
++static Vec gen(int kind, std::size_t n, std::mt19937_64& rng) {
++    Vec v(n);
++    std::normal_distribution<double> nd(0, 1);
++    std::uniform_real_distribution<double> ud(0, 1);
++    const double dmin = std::numeric_limits<double>::denorm_min();
++    for (std::size_t i = 0; i < n; ++i) {
++        switch (kind) {
++        case 0: v[i] = ud(rng); break;                                   // uniform
++        case 1: v[i] = nd(rng); break;                                   // normal, both signs
++        case 2: v[i] = std::exp(2 * nd(rng)); break;                     // lognormal, many decades
++        case 3: v[i] = std::floor(nd(rng) * 300) / 100.0; break;         // heavy exact ties
++        case 4: v[i] = static_cast<double>(i % 977); break;              // integers, ties, zero
++        case 5: v[i] = 1.0 + static_cast<double>(i) * 1e-9; break;       // one 5-digit group, needs sig ~ 10+
++        case 6: v[i] = 1.0 + static_cast<double>(i) * 2.220446049250313e-16; break; // adjacent doubles
++        case 7: v[i] = 12345.0 + std::floor(ud(rng) * 40) * 1e-5 + ud(rng) * 1e-9; break; // long runs per slot
++        case 8: v[i] = ((i % 7) == 0 ? -1.0 : 1.0) * (static_cast<double>(i % 50) * dmin); break; // denormals, +-
++        case 9: { // powers-of-ten edges: 10^e, 10^e +- a few ulps
++            const int e = static_cast<int>(i % 41) - 20;
++            double x = std::pow(10.0, e);
++            for (std::size_t u = 0; u < (i / 41) % 5; ++u) x = std::nextafter(x, (i & 1) ? 1e300 : 0.0);
++            v[i] = x; break; }
++        case 10: v[i] = (i % 3 == 0) ? 0.0 : ((i % 3 == 1) ? -0.0 : ud(rng) * 1e-300); break; // +-0, tiny
++        case 11: v[i] = (nd(rng) > 0 ? 1 : -1) * std::exp(10 * nd(rng)); break; // +-, huge range
++        case 12: v[i] = 5.0; break;                                      // constant
++        case 13: v[i] = (i % 2) ? 1.00004 : 1.00005; break;              // two values around a rounding tie
++        case 14: v[i] = std::nearbyint(ud(rng) * 1e5) * 1e-5 + ((i % 11) == 0 ? 5e-6 : 0.0); break; // slot ties
++        default: v[i] = -std::exp(nd(rng)) ; break;                      // all negative
++        }
++    }
++    return v;
++}
++
++// ---- A. group_fast vs group_fast_par -----------------------------------------------------------
++static void stress_groups(std::mt19937_64& rng, std::map<std::string, long>& info) {
++    auto& c = lex::par::cfg();
++    for (int kind = 0; kind < kKinds; ++kind)
++        for (std::size_t n : {1u, 2u, 3u, 5u, 17u, 100u, 1000u, 5000u, 70001u}) {
++            Vec v = gen(kind, n, rng);
++            for (double& x : v) x = x + 0.0;
++            std::sort(v.begin(), v.end());
++            for (int sig : {1, 3, 5, 6, 9, 12, 15}) {
++                const auto ref = siggroup::group_fast(v, sig);
++                for (int t : {1, 2, 3, 4, 7, 8, 16})
++                    for (std::size_t mp : {std::size_t(1), std::size_t(64), std::size_t(5000)}) {
++                        c.threads = t; c.min_par = mp; c.par_misc = true;
++                        for (bool keep : {true, false}) {
++                            const long fb0 = siggroup::par_fallbacks().load();
++                            const auto got = siggroup::group_fast_par(v, sig, keep);
++                            note_fb(kind, fb0);
++                            ++g_cases;
++                            bool ok = same_vec(ref.start, got.start) && same_vec(ref.w, got.w) && same_vec(ref.mean, got.mean);
++                            if (keep) ok = ok && same_ld(ref.sum, got.sum) && same_ld(ref.sumsq, got.sumsq);
++                            else ok = ok && got.sum.empty() && got.sumsq.empty();
++                            if (!ok) {
++                                ++g_bad;
++                                std::cout << "GROUP MISMATCH kind=" << kind << " n=" << n << " sig=" << sig << " t=" << t
++                                          << " mp=" << mp << " keep=" << keep << "\n";
++                            }
++                        }
++                    }
++            }
++        }
++    info["group_par_calls"] = siggroup::par_calls().load();
++    info["group_par_fallbacks"] = siggroup::par_fallbacks().load();
++    info["group_split_points_moved_off_even_split"] = siggroup::par_shifted().load();
++}
++
++// ---- B. weighted precision-0 Atoms -------------------------------------------------------------
++static bool same_atoms(const lex::detail::Atoms& a, const lex::detail::Atoms& b) {
++    return same_vec(a.sorted, b.sorted) && same_vec(a.elem_weight, b.elem_weight) && same_vec(a.atom_id, b.atom_id) &&
++           same_vec(a.start, b.start) && same_vec(a.value, b.value) && same_vec(a.prefix_hi, b.prefix_hi) &&
++           same_vec(a.prefix_lo, b.prefix_lo) && same_vec(a.w_hi, b.w_hi) && same_vec(a.w_lo, b.w_lo) &&
++           same_vec(a.ws_hi, b.ws_hi) && same_vec(a.ws_lo, b.ws_lo) && same_vec(a.wq_hi, b.wq_hi) &&
++           same_vec(a.wq_lo, b.wq_lo) && same_d(a.center, b.center) && same_d(a.mean_naive, b.mean_naive) &&
++           a.d == b.d && a.n == b.n && a.weighted == b.weighted;
++}
++static void stress_atoms(std::mt19937_64& rng) {
++    auto& c = lex::par::cfg();
++    std::uniform_real_distribution<double> ud(0.0, 3.0);
++    for (int kind = 0; kind < kKinds; ++kind)
++        for (std::size_t n : {1u, 2u, 3u, 10u, 100u, 5000u, 70001u}) {
++            Vec v = gen(kind, n, rng);
++            for (double& x : v) x = x + 0.0;
++            std::sort(v.begin(), v.end());
++            for (int wk = 0; wk < 3; ++wk) {
++                Vec w(n);
++                for (std::size_t i = 0; i < n; ++i)
++                    w[i] = wk == 0 ? ud(rng) : (wk == 1 ? static_cast<double>(1 + i % 9) : ((i % 4) ? 0.0 : 2.5));
++                if (wk == 2 && n > 0) w[0] = 1.0;
++                c.par_misc = false; c.threads = 1; c.min_par = 1u << 15;
++                const lex::detail::Atoms ref(v, w, 0.0);
++                for (int t : {2, 3, 4, 7, 8, 16})
++                    for (std::size_t mp : {std::size_t(1), std::size_t(64), std::size_t(5000)}) {
++                        c.par_misc = true; c.threads = t; c.min_par = mp;
++                        const lex::detail::Atoms got(v, w, 0.0);
++                        ++g_cases;
++                        if (!same_atoms(ref, got)) {
++                            ++g_bad;
++                            std::cout << "ATOMS MISMATCH kind=" << kind << " n=" << n << " wk=" << wk << " t=" << t << " mp=" << mp << "\n";
++                        }
++                    }
++            }
++        }
++}
++
++// ---- C. cluster() ------------------------------------------------------------------------------
++static bool same_res(const lex1dx::Result& a, const lex1dx::Result& b) {
++    return a.bounds == b.bounds && a.sizes == b.sizes && same_d(a.sse, b.sse) && same_vec(a.centers, b.centers) &&
++           same_vec(a.upper, b.upper) && a.sweeps == b.sweeps && a.moves == b.moves && a.D == b.D &&
++           a.Dprime == b.Dprime && a.solver_used == b.solver_used && a.sig == b.sig && a.presorted == b.presorted;
++}
++static void set_serial() {
++    auto& c = lex::par::cfg();
++    c.threads = 1; c.par_sort = false; c.par_collapse = false; c.par_misc = false; c.min_par = 1u << 15;
++}
++static void set_par(int t, std::size_t mp) {
++    auto& c = lex::par::cfg();
++    c.threads = t; c.par_sort = true; c.par_collapse = true; c.par_misc = true; c.min_par = mp;
++}
++static void stress_cluster(std::mt19937_64& rng, std::map<std::string, long>& info) {
++    std::uniform_real_distribution<double> wd(0.1, 3);
++    for (int kind = 0; kind < kKinds; ++kind)
++        for (std::size_t n : {1u, 2u, 3u, 7u, 50u, 300u, 3000u, 40000u, 150000u}) {
++            const Vec v = gen(kind, n, rng); // unsorted: exercises the sort path too
++            Vec w(n);
++            for (auto& x : w) x = wd(rng);
++            for (int k : {1, 2, 3, 16, 100, 256, 600}) {
++                for (std::size_t M : {0u, 64u, 700u}) {
++                    if (n >= 100000 && (k == 600 || M == 64)) continue; // keep the run short
++                    for (int wt = 0; wt < 2; ++wt) {
++                        lex1dx::Options o;
++                        o.coarse_groups = M;
++                        o.mode = lex1dx::Mode::Sig5;
++                        set_serial();
++                        lex1dx::Result ref;
++                        try { ref = wt ? lex1dx::cluster(v.data(), n, k, w.data(), o) : lex1dx::cluster(v.data(), n, k, o); }
++                        catch (const std::exception& e) { ++g_cases; continue; }
++                        info["sig_" + std::to_string(ref.sig)]++;
++                        for (int t : {2, 3, 4, 7, 8, 16})
++                            for (std::size_t mp : {std::size_t(1), std::size_t(64)}) {
++                                set_par(t, mp);
++                                const long fb0 = siggroup::par_fallbacks().load();
++                                lex1dx::Result got;
++                                bool threw = false;
++                                try { got = wt ? lex1dx::cluster(v.data(), n, k, w.data(), o) : lex1dx::cluster(v.data(), n, k, o); }
++                                catch (const std::exception&) { threw = true; }
++                                note_fb(kind, fb0);
++                                ++g_cases;
++                                if (threw || !same_res(ref, got)) {
++                                    ++g_bad;
++                                    std::cout << "CLUSTER MISMATCH kind=" << kind << " n=" << n << " k=" << k << " M=" << M << " weighted=" << wt
++                                              << " threads=" << t << " minpar=" << mp << (threw ? " (threw)" : "") << "\n";
++                                }
++                            }
++                    }
++                }
++            }
++        }
++    info["group_par_calls_total"] = siggroup::par_calls().load();
++    info["group_par_fallbacks_total"] = siggroup::par_fallbacks().load();
++}
++
++int main(int argc, char** argv) {
++    const std::string parts = argc > 1 ? argv[1] : "ABC";
++    std::mt19937_64 rng(2026);
++    std::map<std::string, long> info;
++    std::cout << "A. group_fast vs group_fast_par\n";
++    if (parts.find('A') != std::string::npos) stress_groups(rng, info);
++    std::cout << "   cases so far " << g_cases << " mismatches " << g_bad << "\n";
++    long a_cases = g_cases;
++    std::cout << "B. weighted precision-0 Atoms\n";
++    if (parts.find('B') != std::string::npos) stress_atoms(rng);
++    std::cout << "   cases " << (g_cases - a_cases) << " mismatches " << g_bad << "\n";
++    long b_cases = g_cases;
++    std::cout << "C. cluster() Sig5\n";
++    if (parts.find('C') != std::string::npos) stress_cluster(rng, info);
++    std::cout << "   cases " << (g_cases - b_cases) << "\n";
++    std::cout << "coverage verification_fallbacks denormal_inputs = " << g_fb_denormal << ", all other inputs = " << g_fb_other << "\n";
++    for (auto& kv : info) std::cout << "coverage " << kv.first << " = " << kv.second << "\n";
++    std::cout << "cases=" << g_cases << " mismatches=" << g_bad << "\n";
++    return g_bad != 0;
++}
+diff -ruN W_pristine/cpp/tests/test_pool_ctor_fail.cpp W/cpp/tests/test_pool_ctor_fail.cpp
+--- W_pristine/cpp/tests/test_pool_ctor_fail.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/tests/test_pool_ctor_fail.cpp	2026-11-28 23:59:42.447907395 -0500
+@@ -0,0 +1,76 @@
++// Pool constructor cleanup when worker creation fails partway.
++// pthread_create is interposed so that the K-th creation inside Pool(n) fails with EAGAIN (std::thread then
++// throws std::system_error). Checks, for every n in 2..8 and every K in 1..n-1:
++//  * Pool(n) throws std::system_error and returns control (no hang, no terminate);
++//  * exactly K-1 workers were started and exactly K-1 were joined before the exception left the constructor;
++//  * the process thread count (/proc/self/task) is back to its baseline;
++//  * a normal Pool works afterwards (nothing global was poisoned).
++// Run it under ASan/LSan and TSan for leaks and races. A hang is caught by the caller's timeout.
++#include "par.hpp"
++#include <atomic>
++#include <cerrno>
++#include <cstdio>
++#include <dirent.h>
++#include <unistd.h>
++#include <dlfcn.h>
++#include <pthread.h>
++#include <system_error>
++
++static std::atomic<int> g_countdown{0};   // >0: fail when it reaches 0
++static std::atomic<int> g_created{0}, g_joined{0};
++static std::atomic<bool> g_count{false};
++
++extern "C" int pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*f)(void*), void* arg) {
++    using fn = int (*)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
++    static fn real = reinterpret_cast<fn>(dlsym(RTLD_NEXT, "pthread_create"));
++    if (g_countdown.load() > 0 && g_countdown.fetch_sub(1) == 1) return EAGAIN;
++    int rc = real(t, a, f, arg);
++    if (rc == 0 && g_count.load()) g_created.fetch_add(1);
++    return rc;
++}
++extern "C" int pthread_join(pthread_t t, void** r) {
++    using fn = int (*)(pthread_t, void**);
++    static fn real = reinterpret_cast<fn>(dlsym(RTLD_NEXT, "pthread_join"));
++    int rc = real(t, r);
++    if (rc == 0 && g_count.load()) g_joined.fetch_add(1);
++    return rc;
++}
++static int nthreads() {
++    int n = 0;
++    if (DIR* d = opendir("/proc/self/task")) { while (dirent* e = readdir(d)) if (e->d_name[0] != '.') ++n; closedir(d); }
++    return n;
++}
++static int fails = 0;
++static void expect(bool ok, const char* msg, int n, int k) {
++    if (!ok) { std::printf("FAIL n=%d k=%d: %s\n", n, k, msg); ++fails; }
++}
++int main() {
++    int cases = 0;
++    // Warm-up: TSan starts its own background thread lazily at the first user thread and keeps it for the life of
++    // the process, so take the baselines only after one ordinary pool has come and gone.
++    { lex::par::Pool warm(2); }
++    for (int n = 2; n <= 8; ++n) {
++        for (int k = 1; k <= n - 1; ++k) {
++            const int base = nthreads();
++            g_created = 0; g_joined = 0; g_count = true; g_countdown = k;
++            bool threw = false;
++            try { lex::par::Pool p(n); } catch (const std::system_error&) { threw = true; }
++            g_count = false; g_countdown = 0;
++            expect(threw, "constructor did not throw system_error", n, k);
++            expect(g_created.load() == k - 1, "wrong number of started workers", n, k);
++            expect(g_joined.load() == k - 1, "started workers not all joined", n, k);
++            // A joined thread's /proc task entry can linger briefly after pthread_join returns (seen under TSan),
++            // so allow up to 2 s; a leaked, never-joined worker would still be there.
++            int waited = 0; while (nthreads() != base && waited < 2000) { usleep(1000); ++waited; }
++            expect(nthreads() == base, "thread count not back to baseline", n, k);
++            ++cases;
++        }
++    }
++    {   // a pool still works after all the failures
++        lex::par::Pool p(4); std::atomic<int> s{0};
++        p.run(4, [&](int t) { s.fetch_add(t + 1); });
++        expect(s.load() == 10, "normal pool after failures", 4, 0);
++    }
++    std::printf("test_pool_ctor_fail: cases=%d failures=%d\n", cases, fails);
++    return fails != 0;
++}
+diff -ruN W_pristine/cpp/tests/test_pool_ex.cpp W/cpp/tests/test_pool_ex.cpp
+--- W_pristine/cpp/tests/test_pool_ex.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/tests/test_pool_ex.cpp	2026-11-28 23:59:54.815945317 -0500
+@@ -0,0 +1,97 @@
++// Exception-safety and concurrent-cluster smoke for the thread pool.
++#include "par.hpp"
++#include "lex1dx/lex1dx.hpp"
++#include <atomic>
++#include <cstdio>
++#include <stdexcept>
++#include <string>
++#include <thread>
++#include <vector>
++
++static int fails = 0;
++static void expect(bool ok, const char* msg) {
++    if (!ok) { std::printf("FAIL: %s\n", msg); ++fails; }
++}
++
++int main() {
++    using lex::par::Pool;
++
++    // 1. Caller throw: workers must finish, exception rethrown, next run works.
++    {
++        Pool p(4);
++        bool threw = false;
++        try {
++            p.run(4, [](int t) {
++                if (t == 0) throw std::runtime_error("caller");
++            });
++        } catch (const std::runtime_error& e) {
++            threw = (std::string(e.what()) == "caller");
++        }
++        expect(threw, "caller exception rethrown");
++        std::atomic<int> sum{0};
++        p.run(4, [&](int t) { sum.fetch_add(t + 1); });
++        expect(sum.load() == 10, "run after caller throw (1+2+3+4)");
++    }
++
++    // 2. Worker throw: must not terminate; exception rethrown; next run works.
++    {
++        Pool p(4);
++        bool threw = false;
++        try {
++            p.run(4, [](int t) {
++                if (t == 2) throw std::runtime_error("worker");
++            });
++        } catch (const std::runtime_error& e) {
++            threw = (std::string(e.what()) == "worker");
++        }
++        expect(threw, "worker exception rethrown (no terminate)");
++        std::atomic<int> sum{0};
++        p.run(4, [&](int t) { sum.fetch_add(t + 1); });
++        expect(sum.load() == 10, "run after worker throw");
++    }
++
++    // 3. part() matches the historical n*t/nt partition on this host (64-bit).
++    {
++        for (std::size_t n : {0ull, 1ull, 10ull, 17ull, 1000ull, 1ull << 20, (1ull << 31) - 1}) {
++            for (int nt : {1, 2, 3, 7, 8, 16}) {
++                if (nt < 1) continue;
++                for (int t = 0; t < nt; ++t) {
++                    std::size_t lo, hi;
++                    lex::par::part(n, nt, t, lo, hi);
++                    const std::size_t lo0 = n * static_cast<std::size_t>(t) / static_cast<std::size_t>(nt);
++                    const std::size_t hi0 = n * static_cast<std::size_t>(t + 1) / static_cast<std::size_t>(nt);
++                    if (lo != lo0 || hi != hi0) {
++                        std::printf("FAIL: part n=%zu nt=%d t=%d got [%zu,%zu) want [%zu,%zu)\n",
++                                    n, nt, t, lo, hi, lo0, hi0);
++                        ++fails;
++                    }
++                }
++            }
++        }
++    }
++
++    // 4. Concurrent cluster() from two threads (thread-local pools + no global threads write).
++    {
++        auto& c = lex::par::cfg();
++        c.threads = 4; c.par_sort = true; c.par_collapse = true; c.par_misc = true; c.auto_rule = true;
++        std::vector<double> a(200000), b(200000);
++        for (std::size_t i = 0; i < a.size(); ++i) { a[i] = static_cast<double>(i % 997); b[i] = static_cast<double>((i * 3) % 991); }
++        std::atomic<int> ok{0};
++        std::thread t1([&] {
++            auto r = lex1dx::cluster(a, 16);
++            if (r.k() == 16 && r.bounds.size() == 17) ok.fetch_add(1);
++        });
++        std::thread t2([&] {
++            auto r = lex1dx::cluster(b, 32);
++            if (r.k() == 32 && r.bounds.size() == 33) ok.fetch_add(1);
++        });
++        t1.join(); t2.join();
++        expect(ok.load() == 2, "concurrent cluster() from two threads");
++        // cfg().threads must be unchanged by auto_rule
++        expect(c.threads == 4, "auto_rule must not mutate cfg().threads");
++    }
++
++    if (fails == 0) std::printf("test_pool_ex: ok\n");
++    else std::printf("test_pool_ex: %d failures\n", fails);
++    return fails != 0;
++}
+diff -ruN W_pristine/cpp/tests/test_prof_isolation.cpp W/cpp/tests/test_prof_isolation.cpp
+--- W_pristine/cpp/tests/test_prof_isolation.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/tests/test_prof_isolation.cpp	2026-11-28 23:59:42.447907395 -0500
+@@ -0,0 +1,63 @@
++// Concurrent profiling isolation with the thread_local prof().
++// Three threads call cluster() at the same time on different inputs: two with their own Prof, one with none.
++// Per call, the integer profile counters (rounds, merges, refine windows/sweeps/moves, coverage) of a call must equal
++// those of the same call made alone, so counters of concurrent calls never mix. The thread without a profile must
++// not write into the others', and the main thread's prof() must stay null.
++#include "lex1dx/lex1dx.hpp"
++#include "par.hpp"
++#include <atomic>
++#include <cmath>
++#include <cstdio>
++#include <random>
++#include <thread>
++#include <vector>
++
++struct Counts {
++    long long rounds, merges, win, gain, moves, runs, cflip, cdeep;
++    bool operator==(const Counts& o) const {
++        return rounds == o.rounds && merges == o.merges && win == o.win && gain == o.gain && moves == o.moves &&
++               runs == o.runs && cflip == o.cflip && cdeep == o.cdeep;
++    }
++};
++static Counts counts(const lex::par::Prof& p) {
++    return {p.rounds, p.merges, p.r_windows, p.r_gain_sweeps, p.r_moves, p.r_runs, p.cov_flip, p.cov_deep};
++}
++static std::vector<double> make(std::size_t n, unsigned seed, int kind) {
++    std::mt19937_64 g(seed); std::vector<double> v(n);
++    std::normal_distribution<double> nd(0, 1); std::uniform_real_distribution<double> ud(0, 1);
++    for (auto& x : v) x = kind == 0 ? ud(g) : std::exp(nd(g));
++    return v;
++}
++static Counts one(const std::vector<double>& x, int k, lex::par::Prof* into) {
++    lex::par::Prof local{}; lex::par::Prof* pf = into ? into : &local;
++    *pf = lex::par::Prof{}; lex::par::prof() = pf;
++    lex1dx::Options o; o.mode = lex1dx::Mode::Tuned;
++    (void)lex1dx::cluster(x, k, o);
++    lex::par::prof() = nullptr;
++    return counts(*pf);
++}
++int main() {
++    auto& c = lex::par::cfg();
++    c.threads = 4; c.par_sort = c.par_collapse = c.par_misc = true; c.auto_rule = false; c.min_par = 1;
++    const auto A = make(300000, 1, 0), B = make(180000, 2, 1), C = make(120000, 3, 0);
++    const int ka = 64, kb = 200, kc = 32;
++    const Counts refA = one(A, ka, nullptr), refB = one(B, kb, nullptr);
++    if (refA == refB) { std::printf("test setup: reference counters of the two inputs coincide\n"); return 2; }
++    const int R = 25;
++    std::atomic<int> badA{0}, badB{0}, nonnullMain{0}, ready{0};
++    auto worker = [&](const std::vector<double>& x, int k, const Counts& ref, std::atomic<int>& bad) {
++        ready.fetch_add(1); while (ready.load() < 3) std::this_thread::yield();
++        for (int r = 0; r < R; ++r) { lex::par::Prof pf{}; Counts got = one(x, k, &pf); if (!(got == ref)) bad.fetch_add(1); }
++    };
++    std::thread ta(worker, std::cref(A), ka, refA, std::ref(badA));
++    std::thread tb(worker, std::cref(B), kb, refB, std::ref(badB));
++    std::thread tc([&] {   // no profile at all, concurrently
++        ready.fetch_add(1); while (ready.load() < 3) std::this_thread::yield();
++        lex::par::prof() = nullptr;
++        for (int r = 0; r < R; ++r) { lex1dx::Options o; (void)lex1dx::cluster(C, kc, o); if (lex::par::prof() != nullptr) nonnullMain.fetch_add(1); }
++    });
++    ta.join(); tb.join(); tc.join();
++    if (lex::par::prof() != nullptr) nonnullMain.fetch_add(1);
++    std::printf("test_prof_isolation: calls=%d mixed_A=%d mixed_B=%d leaked_prof_pointer=%d\n", 2 * R, badA.load(), badB.load(), nonnullMain.load());
++    return (badA || badB || nonnullMain) ? 1 : 0;
++}
+diff -ruN W_pristine/cpp/tests/test_weighted_guard.cpp W/cpp/tests/test_weighted_guard.cpp
+--- W_pristine/cpp/tests/test_weighted_guard.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/tests/test_weighted_guard.cpp	2026-11-28 23:59:42.447907395 -0500
+@@ -0,0 +1,36 @@
++// Weighted inputs: A huge weight times a finite value must be rejected with
++// std::overflow_error (or the weights error when their sum overflows), never returned as NaN.
++// Ordinary weighted inputs must still work, at 1 and 8 threads.
++#include "lex1dx/lex1dx.hpp"
++#include "par.hpp"
++#include <cmath>
++#include <cstdio>
++#include <stdexcept>
++#include <vector>
++static int fails = 0;
++static void setthr(int t) { auto& c = lex::par::cfg(); c.threads = t; c.par_sort = c.par_collapse = c.par_misc = t > 1; c.auto_rule = false; c.min_par = 1; }
++// expect: 0 = must throw (overflow_error or invalid_argument), 1 = must return finite
++static void run(const char* name, std::vector<double> x, std::vector<double> w, int expect) {
++    for (int thr : {1, 8}) {
++        setthr(thr);
++        bool threw = false, finite = false;
++        try {
++            auto r = lex1dx::cluster(x.data(), x.size(), 2, w.data(), lex1dx::Options{});
++            finite = std::isfinite(r.sse); for (double c : r.centers) finite = finite && std::isfinite(c);
++        } catch (const std::overflow_error&) { threw = true; } catch (const std::exception&) { threw = true; }
++        if (expect == 0 && !threw) { std::printf("FAIL %s thr=%d: returned (finite=%d), must throw\n", name, thr, int(finite)); ++fails; }
++        if (expect == 1 && !finite) { std::printf("FAIL %s thr=%d: must return finite (threw=%d)\n", name, thr, int(threw)); ++fails; }
++    }
++}
++int main() {
++    const double H = 1e308;
++    run("weights sum overflows", {2, 3, 10, 11}, {H, H, 1, 1}, 0);
++    run("1e308 weight times 2", {2, 3, 10, 11}, {H, 1, 1, 1}, 0);
++    run("1e308 weight, zeros", {2, 3, 10, 11}, {H, 0, 0, 1}, 0);
++    run("w*x^2 overflow", {1e150, -1e150, 5e149, 7e149, 3, 4}, {1e200, 1e200, 1e200, 1e200, 1e200, 1e200}, 0);
++    run("w=1e300, span 3e10", {0, 1e10, 2e10, 3e10}, {1e300, 1, 1, 1}, 0);
++    run("w=1e100, x to 3e100", {0, 1e100, 2e100, 3e100}, {1e100, 1e100, 1e100, 1e100}, 1);
++    run("ordinary weighted", {1, 2, 3, 4, 5, 6}, {1, 2, 1, 2, 1, 2}, 1);
++    std::printf("test_weighted_guard: failures=%d\n", fails);
++    return fails != 0;
++}

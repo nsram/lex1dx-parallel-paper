@@ -1,0 +1,15 @@
+# local builds and run outputs of the replication package
+replication/build/
+replication/out/
+replication/work/
+# output of scripts/figs_tables.sh
+regen/
+# real inputs are fetched, not committed
+replication/data/dharini-abhogi.txt*
+replication/data/gpt2-large_*.f32le
+replication/data/gpt2_oos_stats.json
+# Python and OS clutter
+__pycache__/
+*.pyc
+.DS_Store
+.venv*/

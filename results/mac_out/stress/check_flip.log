@@ -1,0 +1,5 @@
+example flags       TTTTTFTT
+serial merges       [0, 2, 4, 6]
+chunked, cut at 3   [0, 2, 4, 6]
+chunked, no flip    [0, 2, 3, 6]
+PASS: 6082120 cases, chunked rule == serial rule

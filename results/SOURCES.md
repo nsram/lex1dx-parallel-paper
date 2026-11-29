@@ -1,0 +1,21 @@
+# Where the results come from
+
+One Mac run of the replication driver (Apple M3 Max, 16 hardware threads, macOS 15.8.1, Apple clang 17.0.0), in two sessions in the same folder on 29 November 2026 (times ET):
+
+- Session 1, 06:04 to 06:34: all twelve steps, without the real inputs.
+- Session 2, 07:01 onward: the same folder with the real inputs added. All twelve steps ran again. Finished cells were skipped. The session added the real-input cells of `sweep` and `bigthr` and ran the `real` step. It rewrote the outputs of `identity`, `e2e`, `timer`, `fma` and `stress` (file times 07:07 to 07:17).
+
+| Folder or file | Session | Notes |
+|---|---|---|
+| `mac_identity_out/identity_shipped/`, `mac_identity_out/hashes/`, `mac_identity_out/identity_run.log`, `mac_identity_out/hash_run.log` | 1 | 240 cells, 0 mismatches against `replication/data/box_reference.csv` and against one thread, `PASS`. |
+| `mac_out/` | 2 (the folder at the end of session 2) | Every step except identity. Synthetic cells of `sweep` and `bigthr`, and the `bwtax`, `controls`, `collapse` and `spread` cells, were written in session 1 and kept. |
+| `mac_out/real/` | 2 | The real step needs the real inputs. |
+| `mac_out/scaling/runs.csv` | 1 and 2 | Real-input rows (`audio`, `h17_c_attn`, `h35_c_proj`) from session 2, all other rows from session 1. |
+| `mac_out/e2e/`, `mac_out/timer/`, `mac_out/fma/`, `mac_out/stress/` | 2 | Rewritten in session 2. |
+| `mac_out/timeline.txt`, `mac_out/summary.md` | 1 and 2 | Step start and end times of both sessions. |
+
+Not used: the identity outputs of session 2 (220 of 240 cells matched). That session's identity step read a sorted cache file that the session 1 sweep had overwritten with the Mac-generated `lognormal_n65536` input, which differs from the shipped one. The driver now sorts the identity inputs into `work/shipped_<name>.sorted.f64`.
+
+Renamed: the folder `mac_out/spread/` was `retime/` in the run. The step was renamed afterwards. File contents are unchanged.
+
+`SHA256SUMS` lists the hash of every file here (`sha256sum -c SHA256SUMS` from this folder).

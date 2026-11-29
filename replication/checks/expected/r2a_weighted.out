@@ -1,0 +1,16 @@
+w=1e308,x={2,3,10,11} k=2          thr=1 k=2  THROW  weights must sum to a positive finite total, got Infinity
+w={1e308,1,1,1},x={2,3,10,11}      thr=1 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+w={1e308,0,0,1},x={2,3,10,11}      thr=1 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+w={1e200,1e200,..},x=1e150 range   thr=1 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+w=1e100 all, x in 0..1e100         thr=1 k=2  RETURNED  sse=9.9999999999999976e+299 c0=5.0000000000000001e+99 bounds=3  finite
+w=1e300 (one), x=1e10 range        thr=1 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+w={1e300,1,1,1},x=1e5 (w*x^2)      thr=1 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+ordinary weighted                  thr=1 k=2  RETURNED  sse=6 c0=2 bounds=3  finite
+w=1e308,x={2,3,10,11} k=2          thr=8 k=2  THROW  weights must sum to a positive finite total, got Infinity
+w={1e308,1,1,1},x={2,3,10,11}      thr=8 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+w={1e308,0,0,1},x={2,3,10,11}      thr=8 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+w={1e200,1e200,..},x=1e150 range   thr=8 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+w=1e100 all, x in 0..1e100         thr=8 k=2  RETURNED  sse=9.9999999999999976e+299 c0=5.0000000000000001e+99 bounds=3  finite
+w=1e300 (one), x=1e10 range        thr=8 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+w={1e300,1,1,1},x=1e5 (w*x^2)      thr=8 k=2  THROW  lex1dx: input range times total weight too large for binary64 weighted sums
+ordinary weighted                  thr=8 k=2  RETURNED  sse=6 c0=2 bounds=3  finite

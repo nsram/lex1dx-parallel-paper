@@ -1,0 +1,5 @@
+# Used only by bash paper/scripts/regen.sh. The replication driver needs Python 3 and NumPy only.
+# Versions on the machine that checked regen.sh: NumPy 2.5.5, pandas 3.0.6, matplotlib 3.11.2.
+numpy>=2.0
+pandas>=2.2
+matplotlib>=3.9

@@ -1,0 +1,2 @@
+t=1 s=std WILBER n=8388608 k=256 threads=1 sort=std reps=1 total_s=11.680529 sort_s=0.574067 dp_s=11.106461 path_hash=63bd6ae80e83b301 cost_bits=40254dff8f879701 status=ok
+t=8 s=boost WILBER n=8388608 k=256 threads=8 sort=boost reps=1 total_s=11.103112 sort_s=0.054909 dp_s=11.048203 path_hash=63bd6ae80e83b301 cost_bits=40254dff8f879701 status=ok

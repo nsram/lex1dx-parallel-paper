@@ -1,0 +1,105 @@
+# One-off cross-platform identity check, started by hand (Actions tab, "Run workflow").
+# Each job builds scale_cell and the library from replication/, runs the identity step on the shipped inputs
+# (240 cells: 8 inputs, Tuned and Sig5, k = 64, 256, 512, at 1, 2, 4, 8 and all threads)
+# and compares every result hash with replication/data/box_reference.csv (Linux x86_64, GCC 14.2).
+# Each job uploads identity-<runner> (ci_summary.tsv/.md: runner, OS, arch, compiler, version, cells compared,
+# mismatches; plus the identity outputs). The summary job uploads ci-identity-summary with one row per runner.
+# Runner labels from the GitHub-hosted runners reference, checked 29 Nov 2026:
+# ubuntu-latest (x64), windows-latest (x64, MSVC), macos-latest (arm64), macos-15-intel (x64).
+name: xplat-identity
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  identity:
+    name: identity (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+    defaults:
+      run:
+        shell: bash
+        working-directory: replication
+    steps:
+      - name: Keep line endings as committed
+        working-directory: .
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Run the identity step
+        env:
+          PACK_TARGETS: scale_cell fp_env
+          PACK_GENERATOR_DEFAULT: ${{ runner.os == 'Windows' && '1' || '' }}
+          THRS: "1 2 4 8 max"
+        run: bash run/identity_shipped.sh
+
+      - name: Write the per-runner summary
+        if: always()
+        run: |
+          bash run/ci_summary.sh "${{ matrix.os }}" || true
+          if [[ -f out/ci_summary.md ]]; then cat out/ci_summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: identity-${{ matrix.os }}
+          path: |
+            replication/out/ci_summary.tsv
+            replication/out/ci_summary.md
+            replication/out/identity_shipped/
+            replication/out/build.log
+          if-no-files-found: warn
+
+  summary:
+    name: combined summary
+    needs: identity
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: identity-*
+          path: per-runner
+
+      - name: Combine the per-runner rows
+        shell: bash
+        run: |
+          mkdir -p ci-identity-summary
+          out=ci-identity-summary/ci_identity_summary.tsv
+          : > "$out"
+          for f in per-runner/*/out/ci_summary.tsv per-runner/*/ci_summary.tsv; do
+            [[ -f "$f" ]] || continue
+            if [[ ! -s "$out" ]]; then head -1 "$f" | tr -d '\r' > "$out"; fi
+            tail -n +2 "$f" | tr -d '\r' >> "$out"
+          done
+          python3 - "$out" > ci-identity-summary/ci_identity_summary.md <<'PY'
+          import sys
+          rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip()]
+          if rows:
+              print("| " + " | ".join(rows[0]) + " |")
+              print("|" + "---|" * len(rows[0]))
+              for r in rows[1:]:
+                  print("| " + " | ".join(r) + " |")
+          else:
+              print("No runner wrote a summary.")
+          PY
+          cat ci-identity-summary/ci_identity_summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat ci-identity-summary/ci_identity_summary.md
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-identity-summary
+          path: ci-identity-summary/

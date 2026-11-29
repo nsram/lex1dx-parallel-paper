@@ -1,0 +1,3 @@
+s=1 GUARD n=8388608 reps=11 range_min_s=0.004477 range_med_s=0.004502 range_max_s=0.004532 finite_med_s=0.002288 status=ok
+s=2 GUARD n=8388608 reps=11 range_min_s=0.004462 range_med_s=0.004487 range_max_s=0.004576 finite_med_s=0.002273 status=ok
+s=3 GUARD n=8388608 reps=11 range_min_s=0.004459 range_med_s=0.004492 range_max_s=0.004675 finite_med_s=0.002271 status=ok
