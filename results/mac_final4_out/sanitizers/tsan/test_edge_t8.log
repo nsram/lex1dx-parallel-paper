@@ -1,0 +1,15 @@
+  + empty input is rejected
+  + NaN and inf are rejected
+  + k < 1 is rejected
+  + single value
+  + all ties: k is clamped to 1
+  + k >= D is clamped to D
+  + round-trip: sorted input matches shuffled input; assign covers the range
+  + weights match expanding integer counts; bad weights are rejected
+  + exact solvers agree on SSE; sig 0..9 is validated
+  + athletics20 k=5: wilber and ckmeans give the same partition
+  + repro {0,1,2,3} k=3: wilber falls back to ckmeans, SSE 0.5
+  + repro 0..255 k=27: wilber falls back and matches ckmeans
+  + skipped DP: solver_used mirrors the requested solver
+  + ckmeans_table_bytes and fallback cap fire without allocating
+350 checks, 0 failures

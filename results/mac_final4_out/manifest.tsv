@@ -1,0 +1,5 @@
+step	status	start	end	command	outputs
+ctest	ok	2026-11-29T13:24:19-0500	2026-11-29T13:24:23-0500	bash run/ctest.sh	out/ctest
+sanitizers	ok	2026-11-29T13:24:23-0500	2026-11-29T13:27:16-0500	bash run/sanitizers.sh	out/sanitizers
+guard_pool	ok	2026-11-29T13:27:16-0500	2026-11-29T13:27:18-0500	bash run/guard_pool.sh	out/guard_pool
+vs_serial	ok	2026-11-29T13:27:18-0500	2026-11-29T13:27:53-0500	bash run/vs_serial.sh	out/vs_serial

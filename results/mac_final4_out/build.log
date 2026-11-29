@@ -1,0 +1,200 @@
+-- The CXX compiler identification is AppleClang 17.0.0.17000404
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- lex1dx: Boost.Sort found (/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/vendor/boost_sort); parallel sort enabled
+-- Configuring done (0.4s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/build
+[  8%] Building CXX object CMakeFiles/fp_env.dir/bench/fp_env.cpp.o
+[  8%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/cpp/src/atoms.cpp.o
+[  8%] Building CXX object CMakeFiles/f32_to_f64.dir/bench/f32_to_f64.cpp.o
+[  8%] Building CXX object CMakeFiles/txt_to_f64.dir/bench/txt_to_f64.cpp.o
+[ 10%] Linking CXX executable fp_env
+[ 10%] Built target fp_env
+[ 12%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/cpp/src/collapse.cpp.o
+[ 14%] Linking CXX executable txt_to_f64
+[ 14%] Built target txt_to_f64
+[ 16%] Linking CXX executable f32_to_f64
+[ 18%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/cpp/src/refine.cpp.o
+[ 18%] Built target f32_to_f64
+[ 20%] Building CXX object CMakeFiles/timer_check.dir/bench/timer_check.cpp.o
+[ 22%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/cpp/src/exact.cpp.o
+[ 25%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/cpp/src/sort.cpp.o
+[ 27%] Linking CXX executable timer_check
+[ 27%] Built target timer_check
+[ 29%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/cpp/src/lex.cpp.o
+[ 31%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/cpp/src/lex1dx.cpp.o
+[ 33%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/bench/relaxed/atoms_relaxed.cpp.o
+[ 35%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/lex1dx/cpp/src/collapse.cpp.o
+[ 37%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/third_party/kmeans1d/interval_sum.cpp.o
+[ 39%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/lex1dx/cpp/src/refine.cpp.o
+[ 41%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/lex1dx/cpp/src/exact.cpp.o
+[ 43%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/lex1dx/cpp/src/sort.cpp.o
+[ 45%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/lex1dx/cpp/src/lex.cpp.o
+[ 47%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/lex1dx/cpp/src/lex1dx.cpp.o
+[ 50%] Building CXX object lex1dx/CMakeFiles/lex1dx.dir/third_party/kmeans1d/kmeans_wilber.cpp.o
+[ 52%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/lex1dx/third_party/kmeans1d/interval_sum.cpp.o
+[ 54%] Building CXX object CMakeFiles/lex1dx_relaxed.dir/lex1dx/third_party/kmeans1d/kmeans_wilber.cpp.o
+[ 56%] Linking CXX static library liblex1dx.a
+[ 56%] Built target lex1dx
+[ 58%] Building CXX object CMakeFiles/scale_cell.dir/bench/scale_cell.cpp.o
+[ 60%] Building CXX object CMakeFiles/e2e_cell.dir/bench/e2e_cell.cpp.o
+[ 62%] Building CXX object CMakeFiles/scale_cell.dir/bench/weighted_wilber/interval_sum.cpp.o
+In file included from /Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/scale_cell.cpp:17:
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:98:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+   98 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:152:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  152 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:153:44: warning: 'compute_and_report' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  153 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:26:44: note: overridden virtual function is here
+   26 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+3 warnings generated.
+[ 64%] Building CXX object CMakeFiles/controls_cell.dir/bench/controls_cell.cpp.o
+[ 66%] Building CXX object CMakeFiles/scale_cell.dir/bench/weighted_wilber/kmeans_wilber.cpp.o
+[ 68%] Linking CXX executable e2e_cell
+[ 68%] Built target e2e_cell
+[ 70%] Building CXX object CMakeFiles/timing_cell.dir/bench/timing_cell.cpp.o
+[ 72%] Linking CXX static library liblex1dx_relaxed.a
+In file included from /Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/controls_cell.cpp:17:
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:98:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+   98 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:152:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  152 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:153:44: warning: 'compute_and_report' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  153 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:26:44: note: overridden virtual function is here
+   26 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+In file included from /Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans_wilber.cpp:8:
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:98:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+   98 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:152:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  152 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:153:44: warning: 'compute_and_report' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  153 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:26:44: note: overridden virtual function is here
+   26 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+[ 72%] Built target lex1dx_relaxed
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans_wilber.cpp:42:12: warning: variable 'cnt' set but not used [-Wunused-but-set-variable]
+   42 |     size_t cnt = 0;
+      |            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans_wilber.cpp:115:12: warning: variable 'lo' set but not used [-Wunused-but-set-variable]
+  115 |     double lo = 0.0;
+      |            ^
+[ 75%] Building CXX object CMakeFiles/controls_cell.dir/bench/weighted_wilber/interval_sum.cpp.o
+5 warnings generated.
+[ 79%] Linking CXX executable timing_cell
+[ 79%] Linking CXX executable scale_cell
+[ 79%] Built target timing_cell
+[ 79%] Built target scale_cell
+[ 81%] Building CXX object CMakeFiles/controls_cell.dir/bench/weighted_wilber/kmeans_wilber.cpp.o
+[ 83%] Building CXX object CMakeFiles/bw_tax_cell.dir/bench/bw_tax_cell.cpp.o
+In file included from /Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans_wilber.cpp:8:
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:98:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+   98 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:152:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  152 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:153:44: warning: 'compute_and_report' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  153 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:26:44: note: overridden virtual function is here
+   26 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+3 warnings generated.
+3 warnings generated.
+[ 85%] Linking CXX executable controls_cell
+[ 85%] Built target controls_cell
+[ 91%] Building CXX object CMakeFiles/controls_relaxed.dir/bench/controls_cell.cpp.o
+[ 91%] Building CXX object CMakeFiles/controls_relaxed.dir/bench/weighted_wilber/interval_sum.cpp.o
+[ 91%] Building CXX object CMakeFiles/timing_relaxed.dir/bench/timing_cell.cpp.o
+[ 93%] Linking CXX executable bw_tax_cell
+[ 93%] Built target bw_tax_cell
+[ 95%] Building CXX object CMakeFiles/controls_relaxed.dir/bench/weighted_wilber/kmeans_wilber.cpp.o
+In file included from /Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/controls_cell.cpp:17:
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:98:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+   98 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:152:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  152 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:153:44: warning: 'compute_and_report' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  153 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:26:44: note: overridden virtual function is here
+   26 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+In file included from /Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans_wilber.cpp:8:
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:98:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+   98 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:152:44: warning: 'compute' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  152 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:25:44: note: overridden virtual function is here
+   25 |     virtual std::unique_ptr<kmeans_result> compute(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:153:44: warning: 'compute_and_report' overrides a member function but is not marked 'override' [-Winconsistent-missing-override]
+  153 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+/Users/sriram/Desktop/Learning/Lex/toms/run/parallel-final/lex1dx-parallel-paper/replication/bench/weighted_wilber/kmeans.h:26:44: note: overridden virtual function is here
+   26 |     virtual std::unique_ptr<kmeans_result> compute_and_report(size_t k) = 0;
+      |                                            ^
+[ 97%] Linking CXX executable timing_relaxed
+[ 97%] Built target timing_relaxed
+3 warnings generated.
+3 warnings generated.
+[100%] Linking CXX executable controls_relaxed
+[100%] Built target controls_relaxed

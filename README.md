@@ -21,7 +21,7 @@ The package is archived with a persistent identifier: **TODO (DOI once deposited
 | `figs/` | Figure 1. |
 | `scripts/` | `figs_tables.sh` rebuilds those tables and the figure from a run's `out/` folder and compares them with `tables/` and `figs/` (`make_figs.py`, `lexdata.py`). |
 | `replication/` | The replication package. Run everything from this folder. |
-| `replication/lex1dx/` | The library at the tested revision: lex1dx v0.1.5 (commit `5ce6ecc`) plus the parallel changes in `replication/patches/`. |
+| `replication/lex1dx/` | The C++ library at the tested revision, lex1dx dev-0.2.0 commit `c7e4db4` (v0.1.5 commit `5ce6ecc` plus the parallel changes in `replication/patches/`). |
 | `replication/run/` | `final.sh` (the driver) and the scripts its steps call. |
 | `replication/bench/`, `replication/stress/`, `replication/proof/` | Timing and control cells, stress and targeted tests, the two proof-model checks. |
 | `.github/workflows/xplat-identity.yml` | Manual GitHub Actions run of the identity step on Linux, Windows (MSVC), macOS arm64 and macOS Intel (see "Cross-platform check on GitHub"). |
@@ -33,6 +33,7 @@ The package is archived with a persistent identifier: **TODO (DOI once deposited
 | `replication/assemble.sh`, `MANIFEST.sha256` | Source check: `cmp` of every `lex1dx.cpp` and `par.hpp` copy, and SHA-256 of both files and the patch. |
 | `results/mac_out/` | The Mac run behind the paper, every step except identity (see "Results"). |
 | `results/mac_identity_out/` | The identity step of the Mac run. |
+| `results/mac_final4_out/` | The last four Mac steps: ctest, sanitizers, guard_pool and vs_serial. |
 | `results/SOURCES.md`, `results/SHA256SUMS` | Where each results file came from, and its hash. |
 | `misc/data_synth/` | Byte-identical copies of the six shipped inputs in the layout `run/gen_synth.py` writes, with their manifests. The driver does not read them. |
 | `misc/shipped_manifests/` | Per-folder manifests of the shipped inputs. The driver checks `replication/data/SHIPPED.sha256`. |
@@ -65,7 +66,7 @@ REAL_DIR=/path/to/real bash run/final.sh   # real inputs from another folder
 - Each step run appends a row to `out/manifest.tsv`: step, status, start, end, command, output folders.
 - `out/summary.md` lists the steps, their wall times and the cell counts.
 
-On an Apple M3 Max (16 threads) the first twelve steps took 29 minutes without the real inputs. A `QUICK=1` dry run of those twelve on an 8-core Linux machine took 7 minutes. The last four steps (`ctest`, `sanitizers`, `guard_pool`, `vs_serial`) took 2 minutes there under `QUICK=1`. They have not yet run on the Mac.
+On an Apple M3 Max (16 threads) the first twelve steps took 29 minutes without the real inputs. A `QUICK=1` dry run of those twelve on an 8-core Linux machine took 7 minutes. The last four steps (`ctest`, `sanitizers`, `guard_pool`, `vs_serial`) took 2 minutes there under `QUICK=1`, and 3 minutes 40 seconds on the Mac: ctest 7/7, sanitizers 17 runs with 0 reports, guard_pool 3/3, vs_serial 800 cases with 736 identical, 64 guard rejects and 0 other differences. Those Mac outputs are in `results/mac_final4_out/`.
 
 The `sanitizers` step builds with the driver's compiler. On macOS it leaves out `test_pool_ctor_fail`, which needs `dlsym(RTLD_NEXT)`, and turns LeakSanitizer off. The library's own script gives the full Linux set with GCC:
 
@@ -111,14 +112,14 @@ Where the results go:
 
 The floating-point flags come from `lex_strict_fp` in `replication/lex1dx/cpp/cmake/LexFloatingPoint.cmake`. GCC and Clang get `-ffp-contract=off`. MSVC from Visual Studio 2022 on gets `/fp:precise`, under which MSVC generates no contractions. Older MSVC gets `/fp:strict`. No build uses `/fp:contract` or fast-math.
 
-On Windows `scale_cell` does not report peak memory. The workflow has not run yet, and its results are not in the paper.
+On Windows `scale_cell` does not report peak memory. A manual run of the workflow passed on all four runners: 240 cells, 0 mismatches against one thread and against the reference.
 
 ## Paper tables and figures
 
 | Paper item | Step | Result file in this repository | Rebuilt by `scripts/figs_tables.sh` |
 |---|---|---|---|
 | Table 1 (phases) | none, descriptive | | |
-| Table 2 (verification) | `stress`, `identity`, `sweep`/`bigthr`, `ctest`, `sanitizers`, `vs_serial` | `results/mac_out/stress/*.log`, `results/mac_identity_out/identity_shipped/summary.md`, `results/mac_out/scaling/runs.csv`; the ctest, sanitizer and serial-path comparison rows come from Linux x86_64 until the Mac runs the last four steps (see below) | stress, proof and thread-identity numbers, in `regen/numbers.csv` |
+| Table 2 (verification) | `stress`, `identity`, `sweep`/`bigthr`, `ctest`, `sanitizers`, `vs_serial` | `results/mac_out/stress/*.log`, `results/mac_identity_out/identity_shipped/summary.md`, `results/mac_out/scaling/runs.csv`, `results/mac_final4_out/ctest/ctest.log`, `results/mac_final4_out/sanitizers/{asan,tsan}/summary.txt`, `results/mac_final4_out/vs_serial/summary.txt` | stress, proof and thread-identity numbers, in `regen/numbers.csv` |
 | Table 3 (cross-platform) | `identity`, `e2e` | `results/mac_identity_out/identity_shipped/identity.csv` against `replication/data/box_reference.csv`; `results/mac_out/e2e/runs.csv` | |
 | Table 4 (thread sweep) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_threads_phase.tex` |
 | Figure 1 (phase breakdown) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `figs/fig_phase_breakdown.pdf` |
@@ -133,7 +134,7 @@ On Windows `scale_cell` does not report peak memory. The workflow has not run ye
 | Timer check, Mac | `timer` | `results/mac_out/timer/timer.log` | |
 | Real-input speedups | `real` | `results/mac_out/real/cells.log` | |
 
-All timings in the paper come from the Mac. Some checks in the paper come from Linux x86_64 with GCC 14.2: the reference outputs for the cross-platform check, the Linux FMA builds, ctest, the sanitizer runs, the pool constructor test and the serial-path comparison. Apart from `replication/data/box_reference.csv` and `replication/checks/expected/`, their outputs are not in this repository. Four numbers are quoted from the lex1dx paper (doi:10.5281/zenodo.24543220).
+All timings in the paper come from the Mac. Some checks in the paper come from Linux x86_64 with GCC 14.2: the reference outputs for the cross-platform check, the Linux FMA builds and the pool constructor test. The Mac also ran ctest, the sanitizers, the pool rounding and range-guard checks, and the serial-path comparison; those outputs are in `results/mac_final4_out/`. Apart from `replication/data/box_reference.csv` and `replication/checks/expected/`, the Linux outputs are not in this repository. Four numbers are quoted from the lex1dx paper (doi:10.5281/zenodo.24543220).
 
 To check the rebuilt items:
 
@@ -152,7 +153,9 @@ The Mac run used Apple M3 Max (16 hardware threads), macOS 15.8.1, Apple clang 1
 - The step now called `spread` was named `retime` when these outputs were written. The folder is renamed to `spread/`. File contents are unchanged, so `summary.md` and `timeline.txt` still say `retime`.
 - The logs keep the absolute paths of the Mac folder they ran in.
 - After the run, `replication/bench/scale_cell.cpp` gained a `_WIN32` guard around `getrusage` for the Windows job of the workflow. The code built on Linux and macOS is unchanged. `run/common.sh` gained `PACK_TARGETS` and the four new steps were added; the run used neither.
-- After the run, one test file changed: the unused variable `go` was removed from `test_prof_isolation.cpp` (in `replication/lex1dx/cpp/tests/`, `replication/stress/` and the patch). So `patch_sha256` in the run's `env.txt` differs from `replication/MANIFEST.sha256`. The library sources `lex1dx.cpp` and `par.hpp` are unchanged, and their hashes match the run.
+- After the twelve-step run, one test file changed: the unused variable `go` was removed from `test_prof_isolation.cpp` (in `replication/lex1dx/cpp/tests/`, `replication/stress/` and the patch). The last four Mac steps used that revised test file.
+- `results/mac_final4_out/` holds the last four steps, run on the same Mac on 29 November 2026 from 13:24 to 13:27 (America/New_York): ctest 7/7, sanitizers 17 runs with 0 reports, guard_pool 3/3, vs_serial 800 cases with 736 identical, 64 guard rejects and 0 other differences.
+- After the Mac runs, `replication/lex1dx/cpp/src/par.hpp` and `replication/lex1dx/CMakeLists.txt` were updated to lex1dx dev-0.2.0 commit `c7e4db4`, the Windows pool fix, and the patch was regenerated. The fix changes no numerical outputs. The `par.hpp` and patch hashes in the Mac `env.txt` files are the earlier files.
 
 ## License
 

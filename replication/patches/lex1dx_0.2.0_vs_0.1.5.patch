@@ -1,5 +1,6 @@
---- W_pristine/CHANGELOG.md	2026-11-28 23:53:36.746786112 -0500
-+++ W/CHANGELOG.md	2026-11-29 00:05:05.004896393 -0500
+diff -ruN W_pristine/CHANGELOG.md W/CHANGELOG.md
+--- W_pristine/CHANGELOG.md	2026-11-29 14:18:39.562890464 -0500
++++ W/CHANGELOG.md	2026-11-29 00:11:18.000000000 -0500
 @@ -2,6 +2,19 @@
  
  Dates are the GitHub tag dates, in America/New_York.
@@ -20,8 +21,9 @@
  ## 0.1.5 — 2026-11-28
  
  Serial bug-fix release. No parallel code.
---- W_pristine/CMakeLists.txt	2026-11-28 23:53:36.746786112 -0500
-+++ W/CMakeLists.txt	2026-11-28 23:59:54.823945342 -0500
+diff -ruN W_pristine/CMakeLists.txt W/CMakeLists.txt
+--- W_pristine/CMakeLists.txt	2026-11-29 14:18:39.562890464 -0500
++++ W/CMakeLists.txt	2026-11-29 14:05:30.000000000 -0500
 @@ -10,6 +10,11 @@
  
  include(${CMAKE_CURRENT_LIST_DIR}/cpp/cmake/LexFloatingPoint.cmake)
@@ -48,7 +50,7 @@
  if(MSVC)
    target_compile_options(lex1dx PRIVATE /W4)
  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-@@ -49,7 +61,11 @@
+@@ -49,12 +61,33 @@
  
  if(LEX1DX_BUILD_TESTS)
    enable_testing()
@@ -61,8 +63,9 @@
      add_executable(test_${t} cpp/tests/test_${t}.cpp)
      target_link_libraries(test_${t} PRIVATE lex1dx)
      target_include_directories(test_${t} PRIVATE ${PROJECT_SOURCE_DIR}/cpp/src ${PROJECT_SOURCE_DIR}/cpp/include)
-@@ -57,4 +73,20 @@
+     lex_strict_fp(test_${t})
      add_test(NAME ${t} COMMAND test_${t})
++    set_tests_properties(${t} PROPERTIES TIMEOUT 120) # a hang fails fast instead of eating CI minutes
    endforeach()
    # exact.cpp is part of the library; quality/edge tests may also call lex::ckmeans_exact
 +  if(TARGET test_pool_ctor_fail)
@@ -83,8 +86,8 @@
 +  endforeach()
  endif()
 diff -ruN W_pristine/cpp/src/atoms.cpp W/cpp/src/atoms.cpp
---- W_pristine/cpp/src/atoms.cpp	2026-11-28 23:53:36.746786112 -0500
-+++ W/cpp/src/atoms.cpp	2026-11-28 23:53:36.770786186 -0500
+--- W_pristine/cpp/src/atoms.cpp	2026-11-29 14:18:39.562890464 -0500
++++ W/cpp/src/atoms.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -4,14 +4,253 @@
  #pragma GCC optimize("-ffp-contract=off")
  #endif
@@ -363,8 +366,8 @@ diff -ruN W_pristine/cpp/src/atoms.cpp W/cpp/src/atoms.cpp
      for (int i = 0; i < n; ++i) { W += elem_weight[i]; S += elem_weight[i] * sorted[i]; }
      const double m = S / W;
 diff -ruN W_pristine/cpp/src/detail.hpp W/cpp/src/detail.hpp
---- W_pristine/cpp/src/detail.hpp	2026-11-28 23:53:36.746786112 -0500
-+++ W/cpp/src/detail.hpp	2026-11-28 23:54:33.730960833 -0500
+--- W_pristine/cpp/src/detail.hpp	2026-11-29 14:18:39.562890464 -0500
++++ W/cpp/src/detail.hpp	2026-11-29 00:11:18.000000000 -0500
 @@ -13,6 +13,7 @@
  struct Atoms {
      std::vector<double> sorted;
@@ -374,8 +377,8 @@ diff -ruN W_pristine/cpp/src/detail.hpp W/cpp/src/detail.hpp
      std::vector<double> value;
      std::vector<double> prefix_hi, prefix_lo;
 diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
---- W_pristine/cpp/src/lex1dx.cpp	2026-11-28 23:53:36.746786112 -0500
-+++ W/cpp/src/lex1dx.cpp	2026-11-29 00:04:56.216869447 -0500
+--- W_pristine/cpp/src/lex1dx.cpp	2026-11-29 14:18:39.562890464 -0500
++++ W/cpp/src/lex1dx.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -7,7 +7,9 @@
  
  #include "detail.hpp"
@@ -718,8 +721,8 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
  int Result::assign(double x) const {
 diff -ruN W_pristine/cpp/src/par.hpp W/cpp/src/par.hpp
 --- W_pristine/cpp/src/par.hpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/src/par.hpp	2026-11-29 00:04:56.220869460 -0500
-@@ -0,0 +1,272 @@
++++ W/cpp/src/par.hpp	2026-11-29 14:05:30.000000000 -0500
+@@ -0,0 +1,293 @@
 +// Parallel switches and per-phase profiling hooks for lex1dx (internal, not public API).
 +// Defaults reproduce stock behaviour exactly (serial sort, serial tuned_collapse).
 +#pragma once
@@ -850,106 +853,127 @@ diff -ruN W_pristine/cpp/src/par.hpp W/cpp/src/par.hpp
 +
 +// Persistent worker pool: run(nt, f) executes f(t) for t = 0..nt-1 (nt <= size()), f(0) on the
 +// caller. Avoids paying thread start-up in every parallel region of a Collapse round.
++// The workers share the pool state through a shared_ptr, so a worker that outlives its Pool
++// (see detach_workers) still touches only live memory.
 +class Pool {
 +public:
-+    explicit Pool(int n) : n_(n < 1 ? 1 : n) {
++    explicit Pool(int n) : n_(n < 1 ? 1 : n), s_(std::make_shared<State>()) {
 +        try {
-+            for (int t = 1; t < n_; ++t) workers_.emplace_back([this, t] { loop(t); });
++            for (int t = 1; t < n_; ++t) workers_.emplace_back([s = s_, t] { loop(*s, t); });
 +        } catch (...) {
-+            { std::lock_guard<std::mutex> lk(m_); stop_ = true; }
-+            cv_.notify_all();
++            stop();
 +            for (auto& w : workers_) w.join();
 +            throw;
 +        }
 +    }
 +    ~Pool() {
-+        { std::lock_guard<std::mutex> lk(m_); stop_ = true; }
-+        cv_.notify_all();
++        stop();
 +        for (auto& w : workers_) w.join();
 +    }
 +    Pool(const Pool&) = delete;
 +    Pool& operator=(const Pool&) = delete;
 +    int size() const { return n_; }
++    // Stops the workers without waiting for them. Used from the thread-local owner in
++    // shared_pool, because joining a thread from a thread_local destructor deadlocks on
++    // Windows: those destructors run under the loader lock, which an exiting thread also needs.
++    void detach_workers() {
++        stop();
++        for (auto& w : workers_) w.detach();
++        workers_.clear();
++    }
 +    template <class F>
 +    void run(int nt, F&& f) {
 +        if (nt > n_) nt = n_;
 +        if (nt <= 1) { f(0); return; }
++        State& s = *s_;
 +        {
-+            std::lock_guard<std::mutex> lk(m_);
-+            std::fegetenv(&env_);  // workers adopt the caller's rounding/underflow state for this job
-+            job_ = [&f](int t) { f(t); };
-+            ep_ = nullptr;
-+            active_ = nt;
-+            pending_ = nt - 1;
-+            ++gen_;
++            std::lock_guard<std::mutex> lk(s.m);
++            std::fegetenv(&s.env);  // workers adopt the caller's rounding/underflow state for this job
++            s.job = [&f](int t) { f(t); };
++            s.ep = nullptr;
++            s.active = nt;
++            s.pending = nt - 1;
++            ++s.gen;
 +        }
-+        cv_.notify_all();
++        s.cv.notify_all();
 +        try {
 +            f(0);
 +        } catch (...) {
-+            std::lock_guard<std::mutex> lk(m_);
-+            if (!ep_) ep_ = std::current_exception();
++            std::lock_guard<std::mutex> lk(s.m);
++            if (!s.ep) s.ep = std::current_exception();
 +        }
 +        std::exception_ptr e;
 +        {
-+            std::unique_lock<std::mutex> lk(m_);
-+            done_.wait(lk, [&] { return pending_ == 0; });
-+            job_ = nullptr;
-+            e = ep_;
-+            ep_ = nullptr;
++            std::unique_lock<std::mutex> lk(s.m);
++            s.done.wait(lk, [&] { return s.pending == 0; });
++            s.job = nullptr;
++            e = s.ep;
++            s.ep = nullptr;
 +        }
 +        if (e) std::rethrow_exception(e);
 +    }
 +private:
-+    void loop(int t) {
++    struct State {
++        std::mutex m;
++        std::condition_variable cv, done;
++        std::function<void(int)> job;
++        std::exception_ptr ep;
++        std::uint64_t gen = 0;
++        std::fenv_t env{};
++        int active = 0, pending = 0;
++        bool stop = false;
++    };
++    void stop() {
++        { std::lock_guard<std::mutex> lk(s_->m); s_->stop = true; }
++        s_->cv.notify_all();
++    }
++    static void loop(State& s, int t) {
 +        std::uint64_t seen = 0;
 +        for (;;) {
 +            std::function<void(int)> job;
 +            bool mine;
 +            std::fenv_t env;
 +            {
-+                std::unique_lock<std::mutex> lk(m_);
-+                cv_.wait(lk, [&] { return stop_ || gen_ != seen; });
-+                if (stop_) return;
-+                seen = gen_;
-+                job = job_;
-+                mine = t < active_;
-+                if (mine) env = env_;
++                std::unique_lock<std::mutex> lk(s.m);
++                s.cv.wait(lk, [&] { return s.stop || s.gen != seen; });
++                if (s.stop) return;
++                seen = s.gen;
++                job = s.job;
++                mine = t < s.active;
++                if (mine) env = s.env;
 +            }
 +            if (mine) {
 +                std::fesetenv(&env);
 +                try {
 +                    job(t);
 +                } catch (...) {
-+                    std::lock_guard<std::mutex> lk(m_);
-+                    if (!ep_) ep_ = std::current_exception();
++                    std::lock_guard<std::mutex> lk(s.m);
++                    if (!s.ep) s.ep = std::current_exception();
 +                }
-+                std::lock_guard<std::mutex> lk(m_);
-+                if (--pending_ == 0) done_.notify_one();
++                std::lock_guard<std::mutex> lk(s.m);
++                if (--s.pending == 0) s.done.notify_one();
 +            }
 +        }
 +    }
 +    int n_;
++    std::shared_ptr<State> s_;
 +    std::vector<std::thread> workers_;
-+    std::mutex m_;
-+    std::condition_variable cv_, done_;
-+    std::function<void(int)> job_;
-+    std::exception_ptr ep_;
-+    std::uint64_t gen_ = 0;
-+    std::fenv_t env_{};
-+    int active_ = 0, pending_ = 0;
-+    bool stop_ = false;
 +};
 +
 +// One pool per calling thread, shared by all parallel phases of a cluster() call.
 +// Grow-only: a later smaller request reuses the existing workers (Pool::run already
 +// supports nt <= size()). Thread-local so concurrent cluster() calls from different
-+// threads do not destroy each other's pool.
++// threads do not destroy each other's pool. At thread exit the owner detaches the
++// workers instead of joining them (see Pool::detach_workers); they exit on their own.
 +inline Pool& shared_pool(int nt) {
 +    if (nt < 1) nt = 1;
-+    thread_local std::unique_ptr<Pool> p;
-+    if (!p || p->size() < nt) p.reset(new Pool(nt));
-+    return *p;
++    struct Owner {
++        std::unique_ptr<Pool> p;
++        ~Owner() { if (p) p->detach_workers(); }
++    };
++    thread_local Owner o;
++    if (!o.p || o.p->size() < nt) o.p.reset(new Pool(nt));
++    return *o.p;
 +}
 +
 +// Asks the kernel to fault in the pages of [p, p+bytes) for writing (Linux 5.14+); a no-op elsewhere.
@@ -993,8 +1017,8 @@ diff -ruN W_pristine/cpp/src/par.hpp W/cpp/src/par.hpp
 +
 +} // namespace lex::par
 diff -ruN W_pristine/cpp/src/refine.cpp W/cpp/src/refine.cpp
---- W_pristine/cpp/src/refine.cpp	2026-11-28 23:53:36.750786125 -0500
-+++ W/cpp/src/refine.cpp	2026-11-28 23:53:36.786786236 -0500
+--- W_pristine/cpp/src/refine.cpp	2026-11-29 14:18:39.562890464 -0500
++++ W/cpp/src/refine.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -26,6 +26,7 @@
  // guard, a pass also stops when a sweep ends on a partition already seen in that pass. Without a
  // cycle the guard never fires, so it changes no result.
@@ -1045,8 +1069,8 @@ diff -ruN W_pristine/cpp/src/refine.cpp W/cpp/src/refine.cpp
      };
      run(false);
 diff -ruN W_pristine/cpp/src/siggroup.hpp W/cpp/src/siggroup.hpp
---- W_pristine/cpp/src/siggroup.hpp	2026-11-28 23:53:36.750786125 -0500
-+++ W/cpp/src/siggroup.hpp	2026-11-28 23:53:36.790786247 -0500
+--- W_pristine/cpp/src/siggroup.hpp	2026-11-29 14:18:39.562890464 -0500
++++ W/cpp/src/siggroup.hpp	2026-11-29 00:11:18.000000000 -0500
 @@ -62,25 +62,18 @@
      return g;
  }
@@ -1126,7 +1150,7 @@ diff -ruN W_pristine/cpp/src/siggroup.hpp W/cpp/src/siggroup.hpp
  }
 diff -ruN W_pristine/cpp/src/siggroup_par.hpp W/cpp/src/siggroup_par.hpp
 --- W_pristine/cpp/src/siggroup_par.hpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/src/siggroup_par.hpp	2026-11-28 23:53:36.802786285 -0500
++++ W/cpp/src/siggroup_par.hpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,153 @@
 +// Thread-parallel 5-significant-digit grouping (internal; needs par.hpp, so it is kept out of
 +// siggroup.hpp, which stays dependency-free for the R/Scala syncs).
@@ -1282,8 +1306,8 @@ diff -ruN W_pristine/cpp/src/siggroup_par.hpp W/cpp/src/siggroup_par.hpp
 +
 +} // namespace siggroup
 diff -ruN W_pristine/cpp/src/sort.cpp W/cpp/src/sort.cpp
---- W_pristine/cpp/src/sort.cpp	2026-11-28 23:53:36.750786125 -0500
-+++ W/cpp/src/sort.cpp	2026-11-29 00:04:56.216869447 -0500
+--- W_pristine/cpp/src/sort.cpp	2026-11-29 14:18:39.566890476 -0500
++++ W/cpp/src/sort.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -6,13 +6,52 @@
  // Sorting with an O(n) sorted-input check, and canonical ordering so results do not depend on the
  // input order or on the standard library's sort (see the tie-break rule in README.md).
@@ -1338,8 +1362,8 @@ diff -ruN W_pristine/cpp/src/sort.cpp W/cpp/src/sort.cpp
      // become the same bits and the sorted array is fully determined by the input multiset.
      for (double& x : v) x = x + 0.0;
 diff -ruN W_pristine/cpp/src/tuned_collapse.hpp W/cpp/src/tuned_collapse.hpp
---- W_pristine/cpp/src/tuned_collapse.hpp	2026-11-28 23:53:36.750786125 -0500
-+++ W/cpp/src/tuned_collapse.hpp	2026-11-28 23:53:36.794786260 -0500
+--- W_pristine/cpp/src/tuned_collapse.hpp	2026-11-29 14:18:39.566890476 -0500
++++ W/cpp/src/tuned_collapse.hpp	2026-11-29 00:11:18.000000000 -0500
 @@ -2,6 +2,7 @@
  // Extracted from lex_stages.cpp so drivers can share it. Not part of lex1d.
  #pragma once
@@ -1413,7 +1437,7 @@ diff -ruN W_pristine/cpp/src/tuned_collapse.hpp W/cpp/src/tuned_collapse.hpp
  
 diff -ruN W_pristine/cpp/src/tuned_collapse_par.hpp W/cpp/src/tuned_collapse_par.hpp
 --- W_pristine/cpp/src/tuned_collapse_par.hpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/src/tuned_collapse_par.hpp	2026-11-29 00:04:56.220869460 -0500
++++ W/cpp/src/tuned_collapse_par.hpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,311 @@
 +// Thread-parallel tuned batch Collapse. Internal, not part of the public API.
 +//
@@ -1728,7 +1752,7 @@ diff -ruN W_pristine/cpp/src/tuned_collapse_par.hpp W/cpp/src/tuned_collapse_par
 +} // namespace lex::par
 diff -ruN W_pristine/cpp/stress/run_sanitizers.sh W/cpp/stress/run_sanitizers.sh
 --- W_pristine/cpp/stress/run_sanitizers.sh	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/run_sanitizers.sh	2026-11-29 00:04:18.852754885 -0500
++++ W/cpp/stress/run_sanitizers.sh	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,47 @@
 +#!/usr/bin/env bash
 +# Sanitizer pass over the unit tests and the parallel-path tests.
@@ -1779,7 +1803,7 @@ diff -ruN W_pristine/cpp/stress/run_sanitizers.sh W/cpp/stress/run_sanitizers.sh
 +echo DONE >> "$O/summary.txt"
 diff -ruN W_pristine/cpp/stress/stress_cluster.cpp W/cpp/stress/stress_cluster.cpp
 --- W_pristine/cpp/stress/stress_cluster.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/stress_cluster.cpp	2026-11-28 23:59:42.443907383 -0500
++++ W/cpp/stress/stress_cluster.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,135 @@
 +// cluster()-level identity stress: all parallel switches off (stock code paths) vs on, over data
 +// shapes, k, Collapse targets (coarse_groups), modes (Tuned / Sig5), weighted input, thread counts.
@@ -1918,7 +1942,7 @@ diff -ruN W_pristine/cpp/stress/stress_cluster.cpp W/cpp/stress/stress_cluster.c
 +}
 diff -ruN W_pristine/cpp/stress/stress_collapse.cpp W/cpp/stress/stress_collapse.cpp
 --- W_pristine/cpp/stress/stress_collapse.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/stress_collapse.cpp	2026-11-28 23:59:42.443907383 -0500
++++ W/cpp/stress/stress_collapse.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,69 @@
 +// Collapse-level identity stress test: tuned_collapse (stock) vs par_tuned_collapse on many shapes,
 +// thread counts and chunk sizes. Compares bounds and merges-per-pass.
@@ -1991,7 +2015,7 @@ diff -ruN W_pristine/cpp/stress/stress_collapse.cpp W/cpp/stress/stress_collapse
 +}
 diff -ruN W_pristine/cpp/stress/stress_refine.cpp W/cpp/stress/stress_refine.cpp
 --- W_pristine/cpp/stress/stress_refine.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/stress_refine.cpp	2026-11-28 23:59:42.443907383 -0500
++++ W/cpp/stress/stress_refine.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,47 @@
 +// Refine with exact active-set skipping vs stock order: identical move trace, bounds, sweeps, moves.
 +#include "detail.hpp"
@@ -2042,7 +2066,7 @@ diff -ruN W_pristine/cpp/stress/stress_refine.cpp W/cpp/stress/stress_refine.cpp
 +}
 diff -ruN W_pristine/cpp/stress/stress_sig5.cpp W/cpp/stress/stress_sig5.cpp
 --- W_pristine/cpp/stress/stress_sig5.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/stress_sig5.cpp	2026-11-28 23:59:42.443907383 -0500
++++ W/cpp/stress/stress_sig5.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,220 @@
 +// Sig5 atoms identity stress: serial (all parallel switches off) vs parallel at several thread counts.
 +//  A. siggroup::group_fast vs group_fast_par (start / w / mean always; sum / sumsq with keep_sums).
@@ -2266,7 +2290,7 @@ diff -ruN W_pristine/cpp/stress/stress_sig5.cpp W/cpp/stress/stress_sig5.cpp
 +}
 diff -ruN W_pristine/cpp/tests/test_pool_ctor_fail.cpp W/cpp/tests/test_pool_ctor_fail.cpp
 --- W_pristine/cpp/tests/test_pool_ctor_fail.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/tests/test_pool_ctor_fail.cpp	2026-11-28 23:59:42.447907395 -0500
++++ W/cpp/tests/test_pool_ctor_fail.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,76 @@
 +// Pool constructor cleanup when worker creation fails partway.
 +// pthread_create is interposed so that the K-th creation inside Pool(n) fails with EAGAIN (std::thread then
@@ -2346,7 +2370,7 @@ diff -ruN W_pristine/cpp/tests/test_pool_ctor_fail.cpp W/cpp/tests/test_pool_cto
 +}
 diff -ruN W_pristine/cpp/tests/test_pool_ex.cpp W/cpp/tests/test_pool_ex.cpp
 --- W_pristine/cpp/tests/test_pool_ex.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/tests/test_pool_ex.cpp	2026-11-28 23:59:54.815945317 -0500
++++ W/cpp/tests/test_pool_ex.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,97 @@
 +// Exception-safety and concurrent-cluster smoke for the thread pool.
 +#include "par.hpp"
@@ -2447,7 +2471,7 @@ diff -ruN W_pristine/cpp/tests/test_pool_ex.cpp W/cpp/tests/test_pool_ex.cpp
 +}
 diff -ruN W_pristine/cpp/tests/test_prof_isolation.cpp W/cpp/tests/test_prof_isolation.cpp
 --- W_pristine/cpp/tests/test_prof_isolation.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/tests/test_prof_isolation.cpp	2026-11-28 23:59:42.447907395 -0500
++++ W/cpp/tests/test_prof_isolation.cpp	2026-11-29 10:06:12.015379688 -0500
 @@ -0,0 +1,63 @@
 +// Concurrent profiling isolation with the thread_local prof().
 +// Three threads call cluster() at the same time on different inputs: two with their own Prof, one with none.
@@ -2514,7 +2538,7 @@ diff -ruN W_pristine/cpp/tests/test_prof_isolation.cpp W/cpp/tests/test_prof_iso
 +}
 diff -ruN W_pristine/cpp/tests/test_weighted_guard.cpp W/cpp/tests/test_weighted_guard.cpp
 --- W_pristine/cpp/tests/test_weighted_guard.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/tests/test_weighted_guard.cpp	2026-11-28 23:59:42.447907395 -0500
++++ W/cpp/tests/test_weighted_guard.cpp	2026-11-29 00:11:18.000000000 -0500
 @@ -0,0 +1,36 @@
 +// Weighted inputs: A huge weight times a finite value must be rejected with
 +// std::overflow_error (or the weights error when their sum overflows), never returned as NaN.
