@@ -11,7 +11,7 @@ lex1dx is the C++ library [nsram/lex1dx](https://github.com/nsram/lex1dx). The p
 
 The paper TeX source and PDF are not included.
 
-The package is archived with a persistent identifier: **TODO (DOI once deposited)**.
+The package is archived on Zenodo. The concept DOI, which always resolves to the latest version, is [10.5281/zenodo.24667213](https://doi.org/10.5281/zenodo.24667213). The version that matches the paper is v1.1.0, [10.5281/zenodo.24670675](https://doi.org/10.5281/zenodo.24670675).
 
 ## Layout
 
