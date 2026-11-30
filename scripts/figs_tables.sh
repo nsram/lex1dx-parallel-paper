@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild Tables 4, 7 and 8 and Figure 1 of the paper from one run of the replication driver, and compare them
+# Rebuild Tables 5, 8 and 9 and Figure 1 of the paper from one run of the replication driver, and compare them
 # with tables/ and figs/. From the repository root:
 #   bash scripts/figs_tables.sh                      # from results/mac_out (the run behind the paper)
 #   bash scripts/figs_tables.sh replication/out      # from your own run

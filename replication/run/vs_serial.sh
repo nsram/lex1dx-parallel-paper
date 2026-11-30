@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Public-API comparison of this library against serial lex1dx 0.1.5 (Section 4, Table 2): 800 cases from checks/cmp015.cpp
+# Public-API comparison of this library against serial lex1dx 0.1.5 (Section 4, Table 3): 800 cases from checks/cmp015.cpp
 # (10 shapes x 3 sizes x 5 k x 3 modes x weighted or not). 0.1.5 is rebuilt here by reversing patches/lex1dx_0.2.0_vs_0.1.5.patch.
 # Expected: 736 identical lines and 64 cases that 0.1.5 answers and this library rejects with the range-guard error;
 # the three thread settings of this library give the same 800 lines. Output: out/vs_serial/.

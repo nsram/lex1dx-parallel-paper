@@ -17,7 +17,7 @@ The package is archived with a persistent identifier: **TODO (DOI once deposited
 
 | Path | What it holds |
 |---|---|
-| `tables/` | The generated fragments of Tables 4, 7 and 8. |
+| `tables/` | The generated fragments of Tables 5, 8 and 9. |
 | `figs/` | Figure 1. |
 | `scripts/` | `figs_tables.sh` rebuilds those tables and the figure from a run's `out/` folder and compares them with `tables/` and `figs/` (`make_figs.py`, `lexdata.py`). |
 | `replication/` | The replication package. Run everything from this folder. |
@@ -81,22 +81,22 @@ These runs include the Linux-only test `test_pool_ctor_fail`, which prints `case
 
 | Step | What it runs | Output under `out/` | Paper evidence |
 |---|---|---|---|
-| `identity` | `run/hash_synth.sh`, `run/identity_shipped.sh`: 240 cells on the shipped inputs at 1, 2, 4, 8 and all threads, against `data/box_reference.csv` | `identity_shipped/`, `hashes/` | Tables 2 and 3 |
-| `sweep` | `run/scaling_run.py --serial`: 27 inputs, k = 64, 256, 512: sort, exact Wilber, Tuned, Sig5 | `scaling/runs.csv`, `scaling/run.log` | Tables 7 and 8, serial and Wilber times |
-| `bigthr` | `run/scaling_run.py --big-threads`: nine inputs of 4M values or more, k = 256, 1 to 16 threads | `scaling/runs.csv` | Table 4, Figure 1, thread speedups |
+| `identity` | `run/hash_synth.sh`, `run/identity_shipped.sh`: 240 cells on the shipped inputs at 1, 2, 4, 8 and all threads, against `data/box_reference.csv` | `identity_shipped/`, `hashes/` | Tables 3 and 4 |
+| `sweep` | `run/scaling_run.py --serial`: 27 inputs, k = 64, 256, 512: sort, exact Wilber, Tuned, Sig5 | `scaling/runs.csv`, `scaling/run.log` | Tables 8 and 9, serial and Wilber times |
+| `bigthr` | `run/scaling_run.py --big-threads`: nine inputs of 4M values or more, k = 256, 1 to 16 threads | `scaling/runs.csv` | Table 5, Figure 1, thread speedups |
 | `real` | repeated calls on audio, GPT-2 h17 and h35 (3 sessions of 5 calls) | `real/cells.log` | speedup ranges on the real inputs |
-| `e2e` | `run/e2e.sh --small --large`: unsorted calls, `std::sort` and the parallel sort | `e2e/runs.csv` | Table 5, e2e rows of Table 3 |
+| `e2e` | `run/e2e.sh --small --large`: unsorted calls, `std::sort` and the parallel sort | `e2e/runs.csv` | Table 6, e2e rows of Table 4 |
 | `timer` | clock resolution | `timer/timer.log` | timer check in Section 4 |
 | `bwtax` | triad bandwidth, phase sweeps, standalone ordered passes | `bwtax/{stream,phases,tax}/cells.log` | Sections 5.4 and 5.5 |
 | `controls` | Boost.Sort and Wilber controls, stock versus relaxed fit at 1 to 16 threads | `controls/{e2e,wilber,fit}.log` | sort and Wilber controls, relaxed fit |
-| `collapse` | Collapse stock path versus compact path, 1 to 16 threads | `collapse/cells.log` | cross-check of Table 6 |
-| `spread` | six inputs of 2^22 and 2^23 values, Sig5 and Tuned at 1, 8 and 16 threads, 3 sessions of 5 calls; Collapse split, relaxed control, guard loop, Wilber DP | `spread/{head,coll,ctrl,guard,wilber}/cells.log`, `spread/input.txt` | headline speedup range, Table 6, Sections 5.4 and 5.5 |
-| `fma` | floating-point contraction check with the local compiler | `fma/summary.txt` | Section 3.7, Mac rows |
-| `stress` | `run/stress.sh`: stress set, targeted tests, proof models | `stress/` | Table 2 |
-| `ctest` | `run/ctest.sh`: the library's CMake tests (7 on macOS, 8 on Linux) | `ctest/` | Table 2, unit tests |
-| `sanitizers` | `run/sanitizers.sh`: ASan with UBSan, then TSan, on the tests and two stress programs | `sanitizers/{asan,tsan}/summary.txt` | Table 2, sanitizers |
-| `guard_pool` | `run/guard_pool.sh`: pool rounding mode, inputs near the largest double, weighted guard, each against `checks/expected/` | `guard_pool/summary.txt` | Section 3.7 |
-| `vs_serial` | `run/vs_serial.sh`: 800 public-API cases against serial lex1dx 0.1.5, rebuilt by reversing the patch | `vs_serial/summary.txt` | Table 2, comparison with 0.1.5 |
+| `collapse` | Collapse stock path versus compact path, 1 to 16 threads | `collapse/cells.log` | cross-check of Table 7 |
+| `spread` | six inputs of 2^22 and 2^23 values, Sig5 and Tuned at 1, 8 and 16 threads, 3 sessions of 5 calls; Collapse split, relaxed control, guard loop, Wilber DP | `spread/{head,coll,ctrl,guard,wilber}/cells.log`, `spread/input.txt` | headline speedup range, Table 7, Sections 5.4 and 5.5 |
+| `fma` | floating-point contraction check with the local compiler | `fma/summary.txt` | Table 2, Mac rows |
+| `stress` | `run/stress.sh`: stress set, targeted tests, proof models | `stress/` | Table 3 |
+| `ctest` | `run/ctest.sh`: the library's CMake tests (7 on macOS, 8 on Linux) | `ctest/` | Table 3, unit tests |
+| `sanitizers` | `run/sanitizers.sh`: ASan with UBSan, then TSan, on the tests and two stress programs | `sanitizers/{asan,tsan}/summary.txt` | Table 3, sanitizers |
+| `guard_pool` | `run/guard_pool.sh`: pool rounding mode, inputs near the largest double, weighted guard, each against `checks/expected/` | `guard_pool/summary.txt` | Section 3.1 |
+| `vs_serial` | `run/vs_serial.sh`: 800 public-API cases against serial lex1dx 0.1.5, rebuilt by reversing the patch | `vs_serial/summary.txt` | Table 3, comparison with 0.1.5 |
 
 ### Cross-platform check on GitHub
 
@@ -119,18 +119,18 @@ On Windows `scale_cell` does not report peak memory. A manual run of the workflo
 | Paper item | Step | Result file in this repository | Rebuilt by `scripts/figs_tables.sh` |
 |---|---|---|---|
 | Table 1 (phases) | none, descriptive | | |
-| Table 2 (verification) | `stress`, `identity`, `sweep`/`bigthr`, `ctest`, `sanitizers`, `vs_serial` | `results/mac_out/stress/*.log`, `results/mac_identity_out/identity_shipped/summary.md`, `results/mac_out/scaling/runs.csv`, `results/mac_final4_out/ctest/ctest.log`, `results/mac_final4_out/sanitizers/{asan,tsan}/summary.txt`, `results/mac_final4_out/vs_serial/summary.txt` | stress, proof and thread-identity numbers, in `regen/numbers.csv` |
-| Table 3 (cross-platform) | `identity`, `e2e` | `results/mac_identity_out/identity_shipped/identity.csv` against `replication/data/box_reference.csv`; `results/mac_out/e2e/runs.csv` | |
-| Table 4 (thread sweep) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_threads_phase.tex` |
+| Table 2 (contraction), Mac rows | `fma` | `results/mac_out/fma/summary.txt` | |
+| Table 3 (verification) | `stress`, `identity`, `sweep`/`bigthr`, `ctest`, `sanitizers`, `vs_serial` | `results/mac_out/stress/*.log`, `results/mac_identity_out/identity_shipped/summary.md`, `results/mac_out/scaling/runs.csv`, `results/mac_final4_out/ctest/ctest.log`, `results/mac_final4_out/sanitizers/{asan,tsan}/summary.txt`, `results/mac_final4_out/vs_serial/summary.txt` | stress, proof and thread-identity numbers, in `regen/numbers.csv` |
+| Table 4 (cross-platform) | `identity`, `e2e` | `results/mac_identity_out/identity_shipped/identity.csv` against `replication/data/box_reference.csv`; `results/mac_out/e2e/runs.csv` | |
+| Table 5 (thread sweep) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_threads_phase.tex` |
 | Figure 1 (phase breakdown) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `figs/fig_phase_breakdown.pdf` |
-| Table 5 (end-to-end) | `e2e` | `results/mac_out/e2e/runs.csv` | |
-| Table 6 (Collapse split) | `spread` | `results/mac_out/spread/coll/cells.log` | |
-| Table 7 (REE) | `sweep` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_ree.tex` |
-| Table 8 (memory) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_memory.tex` |
-| Table 9 (discarded designs) | none | `replication/docs/discarded_designs.md` | |
-| Table 10 (package index) | none | this README | |
+| Table 6 (end-to-end) | `e2e` | `results/mac_out/e2e/runs.csv` | |
+| Table 7 (Collapse split) | `spread` | `results/mac_out/spread/coll/cells.log` | |
+| Table 8 (REE) | `sweep` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_ree.tex` |
+| Table 9 (memory) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_memory.tex` |
+| Table 10 (discarded designs) | none | `replication/docs/discarded_designs.md` | |
+| Table 11 (package index) | none | this README | |
 | Bandwidth, ordered passes, relaxed fit, guard loop | `bwtax`, `controls`, `spread` | `results/mac_out/bwtax/`, `results/mac_out/controls/`, `results/mac_out/spread/` | |
-| Contraction check, Mac rows | `fma` | `results/mac_out/fma/summary.txt` | |
 | Timer check, Mac | `timer` | `results/mac_out/timer/timer.log` | |
 | Real-input speedups | `real` | `results/mac_out/real/cells.log` | |
 

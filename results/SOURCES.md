@@ -18,6 +18,8 @@ One Mac run of the replication driver (Apple M3 Max, 16 hardware threads, macOS 
 
 Not used: the identity outputs of session 2 (220 of 240 cells matched). That session's identity step read a sorted cache file that the session 1 sweep had overwritten with the Mac-generated `lognormal_n65536` input, which differs from the shipped one. The driver now sorts the identity inputs into `work/shipped_<name>.sorted.f64`.
 
+Two rows per configuration in `mac_out/e2e/runs.csv`: the file holds two rows for every (input, method, threads, sort) configuration, lines 2 to 97 and lines 98 to 193. Each row is the median of three repetitions (`reps=3` in `mac_out/e2e/run.log`). The paper cites the second row of each pair. For Tuned on `uniform_n8388608`, that is 0.915 s at one thread with `std::sort` and 0.170 s at eight threads with Boost.Sort. The first row gives 0.920 s and 0.172 s.
+
 Renamed: the folder `mac_out/spread/` was `retime/` in the run. The step was renamed afterwards. File contents are unchanged.
 
 `SHA256SUMS` lists the hash of every file here (`sha256sum -c SHA256SUMS` from this folder).

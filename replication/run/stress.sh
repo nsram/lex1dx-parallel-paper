@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stress set, targeted tests and the two proof-model checks, on the final library (Sections 4.1, 4.2; Table 2).
+# Stress set, targeted tests and the two proof-model checks, on the final library (Sections 4.1, 4.2; Table 3).
 # test_pool_ctor_fail is NOT included: it interposes pthread_create with dlsym(RTLD_NEXT), which does not work on macOS
 # (two-level namespaces), so it is Linux-only. STRESS_TESTS="name ..." selects a subset. Output: out/stress/.
 set -euo pipefail

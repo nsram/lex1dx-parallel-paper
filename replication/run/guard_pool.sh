@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Range guard and pool checks on the shipped library (Section 3.7 and Table 2): the floating-point mode of the pool
+# Range guard and pool checks on the shipped library (Section 3.1 and Table 3): the floating-point mode of the pool
 # workers (checks/r1b_fenv.cpp), inputs near DBL_MAX (checks/r2_dblmax.cpp) and the weighted guard (checks/r2a_weighted.cpp).
 # Each output must equal the recorded Linux output in checks/expected/. Output: out/guard_pool/.
 set -uo pipefail

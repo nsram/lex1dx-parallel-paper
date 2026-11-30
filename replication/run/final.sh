@@ -9,18 +9,18 @@
 #   identity  cross-platform identity on the shipped inputs (240 cells vs the Linux reference) and the input hashes (run/identity_shipped.sh, run/hash_synth.sh)
 #   sweep   serial sweep: 27 inputs (3 families x 2^16..2^23, audio, GPT-2 h17, h35) x k=64,256,512: sort, exact Wilber, Tuned, Sig5
 #           (serial table, REE table, Wilber times and ratios, serial peak memory)         run/scaling_run.py --serial
-#   bigthr  nine large inputs, k=256, Tuned and Sig5 at 1,2,4,8,max threads (Table 4 phases, thread speedups, memory)
+#   bigthr  nine large inputs, k=256, Tuned and Sig5 at 1,2,4,8,max threads (Table 5 phases, thread speedups, memory)
 #   real    repeated-call protocol (3 sessions x REPS calls, even sessions reversed) on audio, h17, h35: Sig5 and Tuned at 1 and 8 threads,
 #           audio also at 16 (the nine-input headline range, the audio Collapse 8-vs-16 spread)
-#   e2e     unsorted whole calls, 3 families, 2^14..2^23, std::sort vs parallel sort (Table 5)    run/e2e.sh --small --large
+#   e2e     unsorted whole calls, 3 families, 2^14..2^23, std::sort vs parallel sort (Table 6)    run/e2e.sh --small --large
 #   timer   clock resolution (timer_check)
 #   bwtax   triad bandwidth, Tuned/Sig5 phase sweeps and the standalone ordered passes (3 sweeps)
 #   controls  Boost.Sort-at-1-thread and Wilber controls, relaxed-vs-stock Tuned fit at 1,2,4,8,16 threads
-#   collapse  Collapse stock path vs compact path, Tuned and Sig5, 1..16 threads (Table 6)
+#   collapse  Collapse stock path vs compact path, Tuned and Sig5, 1..16 threads (Table 7)
 #   spread  six synthetic inputs (2^22, 2^23; uniform, normal, lognormal), Sig5 and Tuned at 1, 8 (and 16) threads, 3 sessions x REPS calls:
 #           headline speedup range, Collapse split, stock-vs-relaxed fit at 8 and 16 threads, guard loops, Wilber DP
 #   fma     FP-contraction check with this machine's compiler (instruction counts, bit identity)
-#   stress  stress set, targeted tests, proof models (Table 2)
+#   stress  stress set, targeted tests, proof models (Table 3)
 #   ctest   the library's CMake test suite (run/ctest.sh)
 #   sanitizers  ASan+UBSan and TSan runs of the tests and two stress programs (run/sanitizers.sh)
 #   guard_pool  pool floating-point mode, inputs near DBL_MAX and the weighted guard against the recorded outputs (run/guard_pool.sh)
@@ -159,7 +159,7 @@ do_real() {
   done
   return $rc
 }
-do_e2e() { bash run/e2e.sh --small --large; }   # small shipped inputs and the six 2^22/2^23 inputs (Table 5, the e2e identity rows)
+do_e2e() { bash run/e2e.sh --small --large; }   # small shipped inputs and the six 2^22/2^23 inputs (Table 6, the e2e identity rows)
 do_timer() { mkdir -p out/timer; "$(find_bin timer_check)" | tee out/timer/timer.log; grep -q 'TIMER status=ok' out/timer/timer.log; }
 do_bwtax() {
   ensure_uniform

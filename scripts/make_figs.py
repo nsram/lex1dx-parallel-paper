@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tables 4, 7 and 8, Figure 1 and the sweep, stress and proof numbers of the paper from one replication run (an out/ folder).
+"""Tables 5, 8 and 9, Figure 1 and the sweep, stress and proof numbers of the paper from one replication run (an out/ folder).
 usage: bash scripts/figs_tables.sh [OUT_FOLDER]   (sets PACK18_OUT, PACK18_LABEL, PAPER_OUT)
 Writes numbers.csv (fresh), tables/tab_threads_phase.tex, tab_ree.tex, tab_memory.tex, figs/fig_phase_breakdown.pdf.
-Real inputs (audio, GPT-2) are used when the run has them; otherwise the second panel of Table 4 and Fig. 1 is lognormal 2^23."""
+Real inputs (audio, GPT-2) are used when the run has them; otherwise the second panel of Table 5 and Fig. 1 is lognormal 2^23."""
 import os, re, sys, csv
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pandas as pd
@@ -75,7 +75,7 @@ reg('flipCases', int(re.search(r'PASS: (\d+) cases', open(f'{PO}/stress/check_fl
 pi = open(f'{PO}/stress/test_prof_isolation.log').read()
 reg('profCalls', int(re.search(r'calls=(\d+)', pi).group(1)), '{}', f'{RUN}/stress/test_prof_isolation.log (Mac)')
 
-# ---- Table 4: thread-phase table (uniform 2^23 and SECOND), k=256
+# ---- Table 5: thread-phase table (uniform 2^23 and SECOND), k=256
 def phase_row(r, thr_label, method_label, ref_post):
     vals = [r.prelude_s + r.sort_phase_s, r.atoms_s, r.collapse_s, r.dp_s, r.refine_s, r.summarize_s]
     return f"{method_label} & {thr_label} & " + ' & '.join(ms(v) for v in vals) + f" & {ms(r.post_s)} & {ref_post/r.post_s:.2f} \\\\"
@@ -92,7 +92,7 @@ open(f'{OUT}/tables/tab_threads_phase.tex', 'w').write('\n'.join(rows) + '\n')
 u1t, u8t, u16t = get1('uniform_n8388608', 'tuned', '1'), get1('uniform_n8388608', 'tuned', '8'), get1('uniform_n8388608', 'tuned', 'max')
 u1s, u8s = get1('uniform_n8388608', 'sig5', '1'), get1('uniform_n8388608', 'sig5', '8')
 s1, s8 = get1(SECOND, 'sig5', '1'), get1(SECOND, 'sig5', '8'); s8t, s16t = get1(SECOND, 'tuned', '8'), get1(SECOND, 'tuned', 'max')
-S4 = SRC + ' (Table 4 cell, median of 3)'
+S4 = SRC + ' (Table 5 cell, median of 3)'
 reg('uniSigAtomsEightMs', 1000*u8s.atoms_s, '{:.1f}', S4 + ' Sig5 8 threads atoms_s'); reg('uniSigAtomsOneMs', 1000*u1s.atoms_s, '{:.1f}', S4)
 reg('uniSigAtomsPct', 100*u8s.atoms_s/u8s.post_s, '{:.0f}', S4 + ' Sig5 8 threads atoms/post'); reg('uniSigAtomsSpeed', u1s.atoms_s/u8s.atoms_s, '{:.1f}', S4)
 reg('uniTunedAtomsOneMs', 1000*u1t.atoms_s, '{:.1f}', S4); reg('uniTunedAtomsEightMs', 1000*u8t.atoms_s, '{:.1f}', S4); reg('uniTunedAtomsSpeed', u1t.atoms_s/u8t.atoms_s, '{:.1f}', S4)
@@ -166,7 +166,7 @@ for a_, ds in zip(axs, ['uniform_n8388608', SECOND]):
     a_.set_xlabel('Post-sort time (ms)'); a_.set_xlim(0, xmax)
 fig.legend(loc='lower center', ncol=6, frameon=False, fontsize=8, bbox_to_anchor=(0.5, -0.02))
 fig.tight_layout(rect=(0, 0.08, 1, 1)); fig.savefig(OUT + '/figs/fig_phase_breakdown.pdf'); plt.close(fig)
-NUM.append(('figSecondLabel', 0.0, lab(SECOND).replace('$', '').replace('{', '').replace('}', '').replace('^', ''), 'second panel of Table 4 and Fig. 1'))
+NUM.append(('figSecondLabel', 0.0, lab(SECOND).replace('$', '').replace('{', '').replace('}', '').replace('^', ''), 'second panel of Table 5 and Fig. 1'))
 
 _r, _ls = [], ''
 for k, v, t, src in NUM:
