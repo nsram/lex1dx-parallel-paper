@@ -17,12 +17,12 @@ The package is archived with a persistent identifier: **TODO (DOI once deposited
 
 | Path | What it holds |
 |---|---|
-| `tables/` | The generated fragments of Tables 5, 8 and 9. |
+| `tables/` | The generated fragments of Tables 5, 9 and 10. |
 | `figs/` | Figure 1. |
 | `scripts/` | `figs_tables.sh` rebuilds those tables and the figure from a run's `out/` folder and compares them with `tables/` and `figs/` (`make_figs.py`, `lexdata.py`). |
 | `replication/` | The replication package. Run everything from this folder. |
 | `replication/lex1dx/` | The C++ library at the tested revision, lex1dx dev-0.2.0 commit `c7e4db4` (v0.1.5 commit `5ce6ecc` plus the parallel changes in `replication/patches/`). |
-| `replication/run/` | `final.sh` (the driver) and the scripts its steps call. |
+| `replication/run/` | `final.sh` (the driver), the scripts its steps call, and `collapse_threads.sh` (not a driver step). |
 | `replication/bench/`, `replication/stress/`, `replication/proof/` | Timing and control cells, stress and targeted tests, the two proof-model checks. |
 | `.github/workflows/xplat-identity.yml` | Manual GitHub Actions run of the identity step on Linux, Windows (MSVC), macOS arm64 and macOS Intel (see "Cross-platform check on GitHub"). |
 | `replication/checks/` | Guard, pool and 0.1.5-comparison programs, with the expected outputs (`checks/README.md`). |
@@ -34,6 +34,8 @@ The package is archived with a persistent identifier: **TODO (DOI once deposited
 | `results/mac_out/` | The Mac run behind the paper, every step except identity (see "Results"). |
 | `results/mac_identity_out/` | The identity step of the Mac run. |
 | `results/mac_final4_out/` | The last four Mac steps: ctest, sanitizers, guard_pool and vs_serial. |
+| `results/mac_collapse_threads_out/` | The Collapse thread scan behind Table 8. |
+| `run/collapse_threads.sh` | Repo-root helper that runs `replication/run/collapse_threads.sh`. |
 | `results/SOURCES.md`, `results/SHA256SUMS` | Where each results file came from, and its hash. |
 | `misc/data_synth/` | Byte-identical copies of the six shipped inputs in the layout `run/gen_synth.py` writes, with their manifests. The driver does not read them. |
 | `misc/shipped_manifests/` | Per-folder manifests of the shipped inputs. The driver checks `replication/data/SHIPPED.sha256`. |
@@ -82,7 +84,7 @@ These runs include the Linux-only test `test_pool_ctor_fail`, which prints `case
 | Step | What it runs | Output under `out/` | Paper evidence |
 |---|---|---|---|
 | `identity` | `run/hash_synth.sh`, `run/identity_shipped.sh`: 240 cells on the shipped inputs at 1, 2, 4, 8 and all threads, against `data/box_reference.csv` | `identity_shipped/`, `hashes/` | Tables 3 and 4 |
-| `sweep` | `run/scaling_run.py --serial`: 27 inputs, k = 64, 256, 512: sort, exact Wilber, Tuned, Sig5 | `scaling/runs.csv`, `scaling/run.log` | Tables 8 and 9, serial and Wilber times |
+| `sweep` | `run/scaling_run.py --serial`: 27 inputs, k = 64, 256, 512: sort, exact Wilber, Tuned, Sig5 | `scaling/runs.csv`, `scaling/run.log` | Tables 9 and 10, serial and Wilber times |
 | `bigthr` | `run/scaling_run.py --big-threads`: nine inputs of 4M values or more, k = 256, 1 to 16 threads | `scaling/runs.csv` | Table 5, Figure 1, thread speedups |
 | `real` | repeated calls on audio, GPT-2 h17 and h35 (3 sessions of 5 calls) | `real/cells.log` | speedup ranges on the real inputs |
 | `e2e` | `run/e2e.sh --small --large`: unsorted calls, `std::sort` and the parallel sort | `e2e/runs.csv` | Table 6, e2e rows of Table 4 |
@@ -97,6 +99,7 @@ These runs include the Linux-only test `test_pool_ctor_fail`, which prints `case
 | `sanitizers` | `run/sanitizers.sh`: ASan with UBSan, then TSan, on the tests and two stress programs | `sanitizers/{asan,tsan}/summary.txt` | Table 3, sanitizers |
 | `guard_pool` | `run/guard_pool.sh`: pool rounding mode, inputs near the largest double, weighted guard, each against `checks/expected/` | `guard_pool/summary.txt` | Section 3.1 |
 | `vs_serial` | `run/vs_serial.sh`: 800 public-API cases against serial lex1dx 0.1.5, rebuilt by reversing the patch | `vs_serial/summary.txt` | Table 3, comparison with 0.1.5 |
+| `collapse_threads` (script) | `run/collapse_threads.sh`: Tuned Collapse at every thread count from 1 to 16 on uniform 2^23 input, k=256. Not a step of `final.sh`. From the repository root or from `replication/`: `bash run/collapse_threads.sh` | `collapse_threads/summary.txt` | Table 8 |
 
 ### Cross-platform check on GitHub
 
@@ -126,10 +129,11 @@ On Windows `scale_cell` does not report peak memory. A manual run of the workflo
 | Figure 1 (phase breakdown) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `figs/fig_phase_breakdown.pdf` |
 | Table 6 (end-to-end) | `e2e` | `results/mac_out/e2e/runs.csv` | |
 | Table 7 (Collapse split) | `spread` | `results/mac_out/spread/coll/cells.log` | |
-| Table 8 (REE) | `sweep` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_ree.tex` |
-| Table 9 (memory) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_memory.tex` |
-| Table 10 (discarded designs) | none | `replication/docs/discarded_designs.md` | |
-| Table 11 (package index) | none | this README | |
+| Table 8 (Collapse thread scan) | `run/collapse_threads.sh` | `results/mac_collapse_threads_out/summary.txt` | |
+| Table 9 (REE) | `sweep` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_ree.tex` |
+| Table 10 (memory) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_memory.tex` |
+| Table 11 (discarded designs) | none | `replication/docs/discarded_designs.md` | |
+| Table 12 (package index) | none | this README | |
 | Bandwidth, ordered passes, relaxed fit, guard loop | `bwtax`, `controls`, `spread` | `results/mac_out/bwtax/`, `results/mac_out/controls/`, `results/mac_out/spread/` | |
 | Timer check, Mac | `timer` | `results/mac_out/timer/timer.log` | |
 | Real-input speedups | `real` | `results/mac_out/real/cells.log` | |
@@ -156,10 +160,11 @@ The Mac run used Apple M3 Max (16 hardware threads), macOS 15.8.1, Apple clang 1
 - After the twelve-step run, one test file changed: the unused variable `go` was removed from `test_prof_isolation.cpp` (in `replication/lex1dx/cpp/tests/`, `replication/stress/` and the patch). The last four Mac steps used that revised test file.
 - `results/mac_final4_out/` holds the last four steps, run on the same Mac on 29 November 2026 from 13:24 to 13:27 (America/New_York): ctest 7/7, sanitizers 17 runs with 0 reports, guard_pool 3/3, vs_serial 800 cases with 736 identical, 64 guard rejects and 0 other differences.
 - After the Mac runs, `replication/lex1dx/cpp/src/par.hpp` and `replication/lex1dx/CMakeLists.txt` were updated to lex1dx dev-0.2.0 commit `c7e4db4`, the Windows pool fix, and the patch was regenerated. The fix changes no numerical outputs. The `par.hpp` and patch hashes in the Mac `env.txt` files are the earlier files.
+- `results/mac_collapse_threads_out/` holds the Collapse thread scan, run on the same Mac on 29 November 2026 from 22:23 to 22:24 (America/New_York): Tuned Collapse on uniform 2^23 input, k=256, five repeats at each thread count from 1 to 16, one result hash at all 85 timed calls. Collapse improved through 11 threads and was slower from 12 threads on. This is Table 8 of the paper. The `par.hpp` and patch hashes in its `env.txt` match `results/mac_final4_out/`, not the later c7e4db4 files.
 
 ## License
 
-The code (`replication/run/`, `replication/bench/` except vendored code, `replication/stress/`, `replication/proof/`, `scripts/`, `replication/assemble.sh`, `misc/gpt2_fetch.py`) is under the MIT License (`LICENSE`). The library in `replication/lex1dx/` keeps its own MIT license and notices. Vendored code keeps its license: Boost Software License 1.0 for `replication/vendor/boost_sort/`, MIT for `replication/bench/weighted_wilber/` and `replication/lex1dx/third_party/kmeans1d/`.
+The code (`run/`, `replication/run/`, `replication/bench/` except vendored code, `replication/stress/`, `replication/proof/`, `scripts/`, `replication/assemble.sh`, `misc/gpt2_fetch.py`) is under the MIT License (`LICENSE`). The library in `replication/lex1dx/` keeps its own MIT license and notices. Vendored code keeps its license: Boost Software License 1.0 for `replication/vendor/boost_sort/`, MIT for `replication/bench/weighted_wilber/` and `replication/lex1dx/third_party/kmeans1d/`.
 
 The figures, tables and results data are under Creative Commons Attribution 4.0 International (`LICENSE-CC-BY-4.0`), © 2026 Sriram Natarajan.
 
