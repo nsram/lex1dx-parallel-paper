@@ -1,0 +1,1 @@
+test_prof_isolation: calls=50 mixed_A=0 mixed_B=0 leaked_prof_pointer=0

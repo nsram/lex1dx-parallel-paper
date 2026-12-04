@@ -1,0 +1,3 @@
+r1b_fenv lines=4 vs_expected=same
+r2_dblmax lines=6 vs_expected=same
+r2a_weighted lines=16 vs_expected=same

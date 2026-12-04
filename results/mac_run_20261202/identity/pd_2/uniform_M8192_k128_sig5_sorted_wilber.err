@@ -1,0 +1,2 @@
+guarded=0 candidate=0
+time_s=0.041854 n=8388608 mode=sig5 order=sorted solver=wilber (cluster only; presort excluded)

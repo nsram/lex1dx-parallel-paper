@@ -1,0 +1,15 @@
+toms_full start 2026-12-02 12:19:08 EST
+host=Mina
+uname=Darwin Mina.local 24.6.0 Darwin Kernel Version 24.6.0: Sun Aug 23 20:37:27 PDT 2026; root:xnu-11417.140.69.712.69~1/RELEASE_ARM64_T6031 arm64
+LEX1DX_DIR=/Users/sriram/Desktop/Learning/Lex/toms/run/lex1dx
+commit=b5ae34f Fuse check_finite_par and check_range into one parallel pass
+tree=bb6338f921c2cc2af68513e71fbff7f6ede47c11
+want_tree=bb6338f921c2cc2af68513e71fbff7f6ede47c11
+smoke=0
+allow_tree=0
+cores=16
+identity_exit=0
+final_exit=0
+collapse_threads_exit=0
+wall_s=2664
+toms_full end 2026-12-02 13:03:32 EST

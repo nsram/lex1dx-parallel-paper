@@ -1,0 +1,9 @@
+# Informational box reference only (Linux x86_64, libstdc++/glibc).
+# The identity gate does not use these values as pass criteria.
+# Pass is on-machine equality of hashes and paper dumps across thread counts.
+# Git tree of lex1dx commit b5ae34f (branch dev-0.2.0-on-0.1.7), the library in lex1dx/:
+want_tree=bb6338f921c2cc2af68513e71fbff7f6ede47c11
+battery_sha256=7be1c7322b0f3751febbc7650be84dc5aa67c8b8b3c69a7d39f553d4c15adf94
+idt2_synth=f38fd486aafabd1f
+idt2_guard=9354312885b337b3
+paper_cells=36

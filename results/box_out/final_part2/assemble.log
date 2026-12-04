@@ -1,0 +1,6 @@
+same   ./lex1dx/cpp/src/lex1dx.cpp
+same   ./lex1dx/cpp/src/par.hpp
+sha256 ok  lex1dx/cpp/src/lex1dx.cpp
+sha256 ok  lex1dx/cpp/src/par.hpp
+sha256 ok  patches/lex1dx_0.2.0_vs_0.1.5.patch
+assemble: PASS (2 copies compared)

@@ -1,0 +1,2 @@
+synth thr=4 hash=e6203b3f897d8f39 cells=228 guard_fires=48 cand0=223 cand1=5 cand2=0 exc=0
+guardcases thr=4 hash=9354312885b337b3 cells=80 guard_fires=64 cand0=55 cand1=9 cand2=0 exc=16

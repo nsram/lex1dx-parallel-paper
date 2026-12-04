@@ -1,0 +1,41 @@
+[  3%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/collapse.cpp.o
+[  6%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/atoms.cpp.o
+[ 10%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/exact.cpp.o
+[ 13%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/refine.cpp.o
+[ 16%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/sort.cpp.o
+[ 20%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/lex.cpp.o
+[ 23%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/lex1dx.cpp.o
+[ 26%] Building CXX object CMakeFiles/lex1dx.dir/third_party/kmeans1d/interval_sum.cpp.o
+[ 30%] Building CXX object CMakeFiles/lex1dx.dir/third_party/kmeans1d/kmeans_wilber.cpp.o
+[ 33%] Linking CXX static library liblex1dx.a
+[ 33%] Built target lex1dx
+[ 36%] Building CXX object CMakeFiles/test_edge.dir/cpp/tests/test_edge.cpp.o
+[ 40%] Building CXX object CMakeFiles/test_quality.dir/cpp/tests/test_quality.cpp.o
+[ 46%] Building CXX object CMakeFiles/test_agree.dir/cpp/tests/test_agree.cpp.o
+[ 46%] Building CXX object CMakeFiles/lex1dx_dump.dir/cpp/tools/lex1dx_dump.cpp.o
+[ 50%] Linking CXX executable lex1dx_dump
+[ 50%] Built target lex1dx_dump
+[ 53%] Building CXX object CMakeFiles/test_review.dir/cpp/tests/test_review.cpp.o
+[ 56%] Linking CXX executable test_agree
+[ 60%] Linking CXX executable test_quality
+[ 60%] Built target test_agree
+[ 60%] Built target test_quality
+[ 63%] Building CXX object CMakeFiles/test_pool_ex.dir/cpp/tests/test_pool_ex.cpp.o
+[ 66%] Building CXX object CMakeFiles/test_prof_isolation.dir/cpp/tests/test_prof_isolation.cpp.o
+[ 70%] Linking CXX executable test_edge
+[ 70%] Built target test_edge
+[ 73%] Building CXX object CMakeFiles/test_weighted_guard.dir/cpp/tests/test_weighted_guard.cpp.o
+[ 76%] Linking CXX executable test_prof_isolation
+[ 80%] Linking CXX executable test_weighted_guard
+[ 83%] Linking CXX executable test_pool_ex
+[ 86%] Linking CXX executable test_review
+[ 86%] Built target test_prof_isolation
+[ 90%] Building CXX object CMakeFiles/test_guarded.dir/cpp/tests/test_guarded.cpp.o
+[ 90%] Built target test_weighted_guard
+[ 90%] Built target test_pool_ex
+[ 93%] Building CXX object CMakeFiles/test_pool_ctor_fail.dir/cpp/tests/test_pool_ctor_fail.cpp.o
+[ 93%] Built target test_review
+[ 96%] Linking CXX executable test_pool_ctor_fail
+[ 96%] Built target test_pool_ctor_fail
+[100%] Linking CXX executable test_guarded
+[100%] Built target test_guarded

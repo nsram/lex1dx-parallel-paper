@@ -6,6 +6,7 @@
 #include "lex1dx/lex1dx.hpp"
 
 #include "detail.hpp"
+#include "guarded.hpp"
 #include "siggroup.hpp"
 #include "siggroup_par.hpp"
 #include "tuned_collapse.hpp"
@@ -18,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <memory>
+#include <new>
 #include <utility>
 
 namespace lex1dx {
@@ -41,7 +43,7 @@ void check_finite(const double* xs, std::size_t n) {
                  "; only finite values are allowed");
 }
 
-double check_weights(const double* ws, std::size_t n) {
+double check_weights(const double* ws, std::size_t n, guarded::WeightStats& st) {
     if (ws == nullptr) fail("weights pointer is null");
     double W = 0;
     for (std::size_t i = 0; i < n; ++i) {
@@ -49,6 +51,12 @@ double check_weights(const double* ws, std::size_t n) {
             fail("weight at index " + std::to_string(i) + " is " + show(ws[i]) +
                  "; weights must be finite and >= 0");
         W += ws[i];
+        // weight guard statistics (read only when weights are given)
+        if (ws[i] == 0.0) st.has_zero = true;
+        else {
+            if (ws[i] < st.min_pos) st.min_pos = ws[i];
+            if (ws[i] > st.max_pos) st.max_pos = ws[i];
+        }
     }
     if (!(W > 0) || !std::isfinite(W))
         fail("weights must sum to a positive finite total, got " + show(W));
@@ -203,11 +211,7 @@ void bin_moments_unweighted(const std::vector<double>& sorted, int lo, int hi,
     sse_add = 0;
     if (n <= 0) return;
     const double origin = sorted[lo];
-    double scale = 0;
-    for (int e = lo; e < hi; ++e) {
-        const double ad = std::abs(sorted[e] - origin);
-        if (ad > scale) scale = ad;
-    }
+    const double scale = sorted[hi - 1] - origin;
     if (!(scale > 0) || !std::isfinite(scale)) {
         mean = origin;
         return;
@@ -229,11 +233,10 @@ void bin_moments_weighted(const std::vector<double>& sorted, const std::vector<d
     sse_add = 0;
     if (hi <= lo) return;
     const double origin = sorted[lo];
-    double wscale = 0, xscale = 0;
+    double wscale = 0;
+    const double xscale = sorted[hi - 1] - origin;
     for (int e = lo; e < hi; ++e) {
         if (w[e] > wscale) wscale = w[e];
-        const double ad = std::abs(sorted[e] - origin);
-        if (ad > xscale) xscale = ad;
     }
     if (!(wscale > 0) || !std::isfinite(wscale)) {
         mean = origin;
@@ -321,6 +324,40 @@ Result summarize_weighted(const std::vector<double>& sorted, const std::vector<d
     return r;
 }
 
+// Weight guard only: means and SSE from guarded::bin_moments_stable (positive weights only,
+// origin at a positive-weight point, two passes). Zero-weight rows stay in their bins.
+Result summarize_stable(const std::vector<double>& sorted, const std::vector<double>& w,
+                        std::vector<int> b, int D, int Dprime, int sig,
+                        lex::detail::RefineStats stats, bool presorted,
+                        const std::string& solver_used) {
+    const int k = static_cast<int>(b.size()) - 1;
+    Result r;
+    r.sizes.resize(k);
+    r.centers.resize(k);
+    r.upper.resize(k);
+    double sse = 0;
+    for (int i = 0; i < k; ++i) {
+        const int lo = b[i], hi = b[i + 1];
+        double mean = 0, part = 0;
+        guarded::bin_moments_stable(sorted.data(), w.data(), lo, hi, mean, part);
+        sse += part;
+        r.sizes[i] = hi - lo;
+        r.centers[i] = mean;
+        r.upper[i] = sorted[hi - 1];
+    }
+    r.bounds = std::move(b);
+    r.sse = sse;
+    r.D = D;
+    r.Dprime = Dprime;
+    r.sig = sig;
+    r.sweeps = stats.sweeps;
+    r.moves = stats.moves;
+    r.presorted = presorted;
+    r.solver_used = solver_used;
+    return r;
+}
+
+
 
 // ---- parallel prelude and summaries. Enabled by lex::par::cfg().par_misc.
 
@@ -352,22 +389,53 @@ void check_weighted_range(const double* xs, std::size_t n, double W) {
         throw std::overflow_error("lex1dx: input range times total weight too large for binary64 weighted sums");
 }
 
-// Same error as check_finite: the lowest index holding a non-finite value.
-void check_finite_par(const double* xs, std::size_t n) {
+// Min, max and max |x| of the input, filled by the fused parallel pass below.
+struct RangeStats { double lo = 0, hi = 0, amax = 0; };
+
+// check_range / check_weighted_range decisions from precomputed RangeStats (same tests as the
+// serial functions, which compute lo, hi and amax with the same min / max).
+void range_from_stats(const RangeStats& r, std::size_t n) {
+    const double span = r.hi - r.lo, dn = static_cast<double>(n);
+    if (span == 0) return;
+    if (!std::isfinite(span) || !std::isfinite(r.amax * dn) || !std::isfinite(span * span * dn))
+        throw std::overflow_error("lex1dx: input range too large for binary64 sums of squares");
+}
+void weighted_range_from_stats(const RangeStats& r, double W) {
+    const double span = r.hi - r.lo;
+    if (span == 0) return;
+    if (!std::isfinite(r.amax * W) || !std::isfinite(span * span * W))
+        throw std::overflow_error("lex1dx: input range times total weight too large for binary64 weighted sums");
+}
+
+// One pass for check_finite_par and the range statistics. Same error as check_finite (the lowest
+// index holding a non-finite value, reported before any range error). min / max / max|x| are exact,
+// so the combined values equal the serial loop's whatever the split.
+RangeStats check_finite_range_par(const double* xs, std::size_t n) {
     if (n == 0) fail("input is empty");
     const int nt = lex::par::threads_for(n);
     lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
     std::vector<std::size_t> first(static_cast<std::size_t>(nt), n);
+    std::vector<RangeStats> loc(static_cast<std::size_t>(nt));
     pool.run(nt, [&](int t) {
         std::size_t lo, hi;
         lex::par::part(n, nt, t, lo, hi);
-        for (std::size_t i = lo; i < hi; ++i)
-            if (!std::isfinite(xs[i])) { first[static_cast<std::size_t>(t)] = i; return; }
+        double mn = xs[lo], mx = xs[lo], am = 0;
+        for (std::size_t i = lo; i < hi; ++i) {
+            const double x = xs[i];
+            if (!std::isfinite(x)) { first[static_cast<std::size_t>(t)] = i; return; }
+            mn = std::min(mn, x); mx = std::max(mx, x); am = std::max(am, std::fabs(x));
+        }
+        loc[static_cast<std::size_t>(t)] = {mn, mx, am};
     });
     for (std::size_t f : first)
         if (f < n)
             fail("input value at index " + std::to_string(f) + " is " + show(xs[f]) +
                  "; only finite values are allowed");
+    RangeStats r = loc[0];
+    for (std::size_t t = 1; t < loc.size(); ++t) {
+        r.lo = std::min(r.lo, loc[t].lo); r.hi = std::max(r.hi, loc[t].hi); r.amax = std::max(r.amax, loc[t].amax);
+    }
+    return r;
 }
 
 std::vector<double> copy_par(const double* xs, std::size_t n) {
@@ -469,20 +537,23 @@ Result cluster(const double* xs, std::size_t n, int k, const double* weights, co
     clk::time_point tp0 = clk::now(), tp1, tps0;
     lex::par::CallScope par_scope(n);
     const bool misc = lex::par::cfg().par_misc;
-    if (misc) check_finite_par(xs, n); else check_finite(xs, n);
+    RangeStats rstats;
+    if (misc) rstats = check_finite_range_par(xs, n); else check_finite(xs, n);
     // With k == 1 the partition is fixed and the summaries are computed bin-locally, so no overflowing
     // sum can reach the result; the range checks apply from k == 2 on.
-    if (k != 1) check_range(xs, n);
+    if (k != 1) { if (misc) range_from_stats(rstats, n); else check_range(xs, n); }
     if (pf) { tp1 = clk::now(); pf->p_finite += lex::par::secs(tp0, tp1); }
     if (k < 1) fail("k must be at least 1, got " + std::to_string(k));
     if (!(options.tolerance > 0 && options.tolerance < 1))
         fail("tolerance must be in (0, 1), got " + show(options.tolerance));
     int used_sig = resolve_sig(options);
     const bool weighted = (weights != nullptr);
+    guarded::WeightStats wstats;
     if (weighted) {
-        const double W = check_weights(weights, n);
-        if (k != 1) check_weighted_range(xs, n, W);
+        const double W = check_weights(weights, n, wstats);
+        if (k != 1) { if (misc) weighted_range_from_stats(rstats, W); else check_weighted_range(xs, n, W); }
     }
+    const bool weight_guard = guarded::weight_guard_fires(weighted, wstats);
 
     const auto tc0 = clk::now();
     std::vector<double> sorted = misc ? copy_par(xs, n) : std::vector<double>(xs, xs + n);
@@ -508,10 +579,10 @@ Result cluster(const double* xs, std::size_t n, int k, const double* weights, co
         // This is the v0.1.0 k-preserving fallback, starting from the requested sig.
         int sig = used_sig;
         const bool par_group = misc && lex::par::effective_threads() > 1;
-        // cluster() reads only start / mean / w; the long double sum / sumsq stay out of the
-        // parallel path (the serial path still stores them, as before).
+        // cluster() reads only start / mean / w; the long double sum / sumsq stay out of both
+        // the parallel path and the serial path (both call group_fast with KeepMoments false).
         auto make_groups = [&](int sg) {
-            return par_group ? siggroup::group_fast_par(sorted, sg, false) : siggroup::group_fast(sorted, sg);
+            return par_group ? siggroup::group_fast_par(sorted, sg, false) : siggroup::group_fast<false>(sorted, sg);
         };
         const auto tg0 = clk::now();
         auto g = make_groups(sig);
@@ -526,8 +597,8 @@ Result cluster(const double* xs, std::size_t n, int k, const double* weights, co
         const auto tg1 = clk::now();
         if (pf) pf->sg_group += lex::par::secs(tg0, tg1);
         if (static_cast<int>(g.w.size()) < k && static_cast<int>(g.w.size()) < D) {
-            if (weighted) storage = std::make_unique<Atoms>(sorted, wts, 0.0);
-            else storage = std::make_unique<Atoms>(sorted, 0.0);
+            if (weighted) storage = std::make_unique<Atoms>(std::move(sorted), std::move(wts), 0.0);
+            else storage = std::make_unique<Atoms>(std::move(sorted), 0.0);
             used_sig = 0;
         } else {
             used_sig = sig;
@@ -539,16 +610,19 @@ Result cluster(const double* xs, std::size_t n, int k, const double* weights, co
             map_groups = true;
         }
     } else if (weighted) {
-        storage = std::make_unique<Atoms>(sorted, wts, 0.0);
-    } else if (misc) {
-        // The unweighted full-precision Atoms keeps its own copy of the sorted values; hand them over
-        // instead of copying (summarize then reads a.sorted, which holds the same values).
-        storage = std::make_unique<Atoms>(std::move(sorted), 0.0);
-        sorted_ref = &storage->sorted;
+        storage = std::make_unique<Atoms>(std::move(sorted), std::move(wts), 0.0);
     } else {
-        storage = std::make_unique<Atoms>(sorted, 0.0);
+        // 0.1.6: ungrouped fits hand the raw buffers to Atoms; summaries read them back from a.sorted / a.elem_weight.
+        storage = std::make_unique<Atoms>(std::move(sorted), 0.0);
     }
+    if (!map_groups) sorted_ref = &storage->sorted; // the moved-from `sorted` must not be read
     Atoms& a = *storage;
+    // One Collapse entry point for the main pass and for Candidate 2: the parallel Collapse when enabled,
+    // else the serial one (bit-identical bounds by design).
+    auto run_collapse = [&](int target) {
+        return lex::par::cfg().par_collapse ? lex::par::par_tuned_collapse(a, target, nullptr)
+                                            : tuned_collapse(a, target, nullptr);
+    };
     if (pf) { tp1 = clk::now(); pf->atoms += lex::par::secs(tp0, tp1); tp0 = tp1; }
     a.presorted = !did_sort;
     const int Dprime = a.d;
@@ -563,10 +637,14 @@ Result cluster(const double* xs, std::size_t n, int k, const double* weights, co
         const int m = static_cast<int>(std::max<std::size_t>(static_cast<std::size_t>(kk),
                                                              std::min<std::size_t>(Mreq, static_cast<std::size_t>(a.d))));
         if (m >= a.d) groups = a.start;
-        else if (lex::par::cfg().par_collapse) groups = lex::par::par_tuned_collapse(a, m, nullptr);
-        else groups = tuned_collapse(a, m, nullptr);
+        else groups = run_collapse(m);
     }
     if (pf) { tp1 = clk::now(); pf->collapse += lex::par::secs(tp0, tp1); tp0 = tp1; }
+
+    // Value guard: constant-time check on the raw endpoints of the first two and last two
+    // groups (grouped precision maps group bounds to raw elements through elem_start).
+    const bool value_guard = guarded::value_guard_fires(
+        map_groups ? sorted.data() : a.sorted.data(), groups, map_groups ? elem_start.data() : nullptr);
 
     const std::string requested = (options.solver == Solver::Ckmeans) ? "ckmeans" : "wilber";
     std::string solver_used = requested;
@@ -594,12 +672,70 @@ Result cluster(const double* xs, std::size_t n, int k, const double* weights, co
     if (!preserve_exact)
         stats = lex::detail::refine(a, b, options.tolerance);
     if (pf) { tp1 = clk::now(); pf->refine += lex::par::secs(tp0, tp1); tp0 = tp1; }
+    // Value guard, full precision (sig = 0), DP ran: extra candidates. Candidate 0 (above) is
+    // the 0.1.6 result. Candidate 1: exact_local on the groups (then Refine unless Exact).
+    // Candidate 2 (not Exact): Collapse to k, then Refine. A candidate replaces the current best
+    // only if guarded::strictly_better (finite, and lower by more than a relative 1e-12), so
+    // ties and rounding-level differences keep the incumbent (Candidate 0, or Candidate 1 if it
+    // has already won). Candidate 1 is skipped, never thrown, if its back-pointer table would
+    // exceed the 2 GiB cap or if a positive weight divided by the largest weight would be zero
+    // or a subnormal value.
+    int candidate = 0;
+    const int G = static_cast<int>(groups.size()) - 1;
+    if (value_guard && used_sig == 0 && !map_groups && kk > 1 && kk < G) {
+        const double* xr = a.sorted.data();
+        const double* wr = weighted ? a.elem_weight.data() : nullptr;
+        double best = guarded::stable_sse(xr, wr, b);
+        try {
+            if (guarded::extra_candidate_fits(kk, G) && guarded::weights_normalize(weighted, wstats)) {
+                std::vector<int> b1 = guarded::exact_local(xr, wr, weighted ? wstats.max_pos : 1.0, groups, kk);
+                lex::detail::RefineStats s1;
+                if (!preserve_exact) s1 = lex::detail::refine(a, b1, options.tolerance);
+                const double c1 = guarded::stable_sse(xr, wr, b1);
+                if (guarded::strictly_better(c1, best)) { best = c1; b = std::move(b1); stats = s1; candidate = 1; }
+            }
+        } catch (const std::bad_alloc&) {
+            // skip Candidate 1
+        }
+        if (options.mode != Mode::Exact) {
+            // Candidate 2 Collapse must not add to the main-pass c_heap / merges counters.
+            lex::par::Prof* hold = lex::par::prof();
+            lex::par::prof() = nullptr;
+            std::vector<int> b2;
+            try {
+                b2 = run_collapse(kk);
+            } catch (...) {
+                lex::par::prof() = hold;
+                throw;
+            }
+            lex::par::prof() = hold;
+            const lex::detail::RefineStats s2 = lex::detail::refine(a, b2, options.tolerance);
+            const double c2 = guarded::stable_sse(xr, wr, b2);
+            if (guarded::strictly_better(c2, best)) { best = c2; b = std::move(b2); stats = s2; candidate = 2; }
+        }
+    }
+
+    if (pf) { tp1 = clk::now(); pf->candidates += lex::par::secs(tp0, tp1); tp0 = tp1; }
+
     if (map_groups) b = map_raw(b, elem_start, true);
-    if (weighted) return summarize_weighted(sorted, wts, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
-    Result res = (misc && lex::par::effective_threads() > 1) ? summarize_raw_par(*sorted_ref, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used)
-                      : summarize_raw(*sorted_ref, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
+    // Ungrouped fits moved the raw buffers into Atoms; grouped fits keep their own raw buffers.
+    const auto& raw = *sorted_ref;
+    Result r;
+    if (weighted) {
+        const auto& raw_weights = map_groups ? wts : a.elem_weight;
+        if (weight_guard)
+            r = summarize_stable(raw, raw_weights, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
+        else
+            r = summarize_weighted(raw, raw_weights, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
+    } else {
+        r = (misc && lex::par::effective_threads() > 1)
+                ? summarize_raw_par(raw, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used)
+                : summarize_raw(raw, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
+    }
+    r.guarded = value_guard || weight_guard;
+    r.candidate = candidate;
     if (pf) { pf->summarize += lex::par::secs(tp0, clk::now()); }
-    return res;
+    return r;
 }
 
 int Result::assign(double x) const {

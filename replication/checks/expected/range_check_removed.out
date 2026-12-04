@@ -1,0 +1,14 @@
+weights sum overflows    thr=1 THROW weights must sum to a positive finite total, got Infinity
+weights sum overflows    thr=8 THROW weights must sum to a positive finite total, got Infinity
+1e308 weight times 2     thr=1 RETURN sse=-nan NONFINITE
+1e308 weight times 2     thr=8 RETURN sse=-nan NONFINITE
+1e308 weight, zeros      thr=1 RETURN sse=0 finite
+1e308 weight, zeros      thr=8 RETURN sse=0 finite
+w*x^2 overflow           thr=1 RETURN sse=inf NONFINITE
+w*x^2 overflow           thr=8 RETURN sse=inf NONFINITE
+w=1e300, span 3e10       thr=1 RETURN sse=inf NONFINITE
+w=1e300, span 3e10       thr=8 RETURN sse=inf NONFINITE
+w=1e100, x to 3e100      thr=1 RETURN sse=1e+300 finite
+w=1e100, x to 3e100      thr=8 RETURN sse=1e+300 finite
+ordinary weighted        thr=1 RETURN sse=6 finite
+ordinary weighted        thr=8 RETURN sse=6 finite

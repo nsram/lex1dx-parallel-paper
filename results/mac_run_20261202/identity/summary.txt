@@ -1,0 +1,36 @@
+battery t=1 sha256=d142b1d06c46f0ed725175114dd9a15b33d37619b7c9fd296a5298271a0ef92b
+PASS battery t=1 (serial reference on this machine)
+battery t=2 sha256=d142b1d06c46f0ed725175114dd9a15b33d37619b7c9fd296a5298271a0ef92b
+PASS battery t=2 equals t=1 on this machine
+battery t=4 sha256=d142b1d06c46f0ed725175114dd9a15b33d37619b7c9fd296a5298271a0ef92b
+PASS battery t=4 equals t=1 on this machine
+battery t=8 sha256=d142b1d06c46f0ed725175114dd9a15b33d37619b7c9fd296a5298271a0ef92b
+PASS battery t=8 equals t=1 on this machine
+INFO battery box reference 7be1c7322b0f3751febbc7650be84dc5aa67c8b8b3c69a7d39f553d4c15adf94 match=no (informational; not a pass criterion)
+INFO synth normal_n8388608 sha256=0c432657f61d46643d15bec40136c6aeef68efece9061dfed2976bf9e6784ca4 box_pin=4010ed9b018eb291e8d0b140b9dfe08f889415107fdfaccefbce9847540ae0e1 box_match=no mac_pin=0c432657f61d46643d15bec40136c6aeef68efece9061dfed2976bf9e6784ca4 mac_match=yes (informational; not a pass criterion)
+INFO synth uniform_n8388608 sha256=346bb85acf74d710e03257b6431e26c4dbae80f1cfb28ba4fdfec2e5308809d1 box_pin=346bb85acf74d710e03257b6431e26c4dbae80f1cfb28ba4fdfec2e5308809d1 box_match=yes mac_pin=346bb85acf74d710e03257b6431e26c4dbae80f1cfb28ba4fdfec2e5308809d1 mac_match=yes (informational; not a pass criterion)
+INFO synth lognormal_n8388608 sha256=c6fcc5270db274a4a67bff6cdda2075defc72c0410919d48671d942b3285e273 box_pin=eacf66ee10d242157ba74fc57cbcbe2353057f1001686f5c6f22257ced0d7129 box_match=no mac_pin=c6fcc5270db274a4a67bff6cdda2075defc72c0410919d48671d942b3285e273 mac_match=yes (informational; not a pass criterion)
+1 wrote 36 cells
+PASS paper 36/36 serial t=1 wrote dumps on this machine
+default wrote 36 cells
+INFO paper default vs box dumps: 21/36 (informational; not a pass criterion)
+PASS paper 36/36 default equals serial t=1 on this machine
+2 wrote 36 cells
+INFO paper 2 vs box dumps: 21/36 (informational; not a pass criterion)
+PASS paper 36/36 2 equals serial t=1 on this machine
+4 wrote 36 cells
+INFO paper 4 vs box dumps: 21/36 (informational; not a pass criterion)
+PASS paper 36/36 4 equals serial t=1 on this machine
+8 wrote 36 cells
+INFO paper 8 vs box dumps: 21/36 (informational; not a pass criterion)
+PASS paper 36/36 8 equals serial t=1 on this machine
+idt2 t=1 synth=e6203b3f897d8f39 guard=9354312885b337b3
+PASS idt2 t=1 equals t=1 on this machine
+idt2 t=2 synth=e6203b3f897d8f39 guard=9354312885b337b3
+PASS idt2 t=2 equals t=1 on this machine
+idt2 t=4 synth=e6203b3f897d8f39 guard=9354312885b337b3
+PASS idt2 t=4 equals t=1 on this machine
+idt2 t=8 synth=e6203b3f897d8f39 guard=9354312885b337b3
+PASS idt2 t=8 equals t=1 on this machine
+INFO idt2 box reference synth=f38fd486aafabd1f guard=9354312885b337b3 (informational; this machine synth=e6203b3f897d8f39 guard=9354312885b337b3)
+identity_failures=0

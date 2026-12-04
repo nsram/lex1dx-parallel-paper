@@ -1,0 +1,31 @@
+=== shipped (box, pinned in data/SHIPPED.sha256) ===
+c6ce039c714b4c5dfeab2c04e7ac518c7bff94cf58b0534923af75a3556f5d70  uniform_n16384.f64
+1c6e8f0996fd6b3393c9c836077f2607798bd243a5ffbd3fe49344b5534c4a24  uniform_n65536.f64
+ff2dc640045a76795fd73c20e2a8af769c46615ed30a1c9dda65164c386e72af  normal_n16384.f64
+dda323b1420d1f0c1a30cbffd55ba5ea7cc171ab79dcce6a5eb303250fa8aa7e  normal_n65536.f64
+a85744400fa85395d964001c4e16cd1d43a5469a6b72b843554bf2f1983b489c  lognormal_n16384.f64
+1ce1dc8d689a90a85d0d71efbc1d48217e3e6a0e9e151f555213c79eb0026c25  lognormal_n65536.f64
+=== generating local copies with numpy=2.5.5 ===
+ok uniform_n16384.f64 N=16384 sha256=c6ce039c714b4c5dfeab2c04e7ac518c7bff94cf58b0534923af75a3556f5d70
+ok uniform_n65536.f64 N=65536 sha256=1c6e8f0996fd6b3393c9c836077f2607798bd243a5ffbd3fe49344b5534c4a24
+ok normal_n16384.f64 N=16384 sha256=ff2dc640045a76795fd73c20e2a8af769c46615ed30a1c9dda65164c386e72af
+ok normal_n65536.f64 N=65536 sha256=dda323b1420d1f0c1a30cbffd55ba5ea7cc171ab79dcce6a5eb303250fa8aa7e
+ok lognormal_n16384.f64 N=16384 sha256=a85744400fa85395d964001c4e16cd1d43a5469a6b72b843554bf2f1983b489c
+ok lognormal_n65536.f64 N=65536 sha256=1ce1dc8d689a90a85d0d71efbc1d48217e3e6a0e9e151f555213c79eb0026c25
+wrote replication/work/generated_local/MANIFEST.sha256 and MANIFEST.json (6 files)
+=== local vs shipped ===
+c6ce039c714b4c5dfeab2c04e7ac518c7bff94cf58b0534923af75a3556f5d70  uniform_n16384.f64
+  MATCH shipped
+1c6e8f0996fd6b3393c9c836077f2607798bd243a5ffbd3fe49344b5534c4a24  uniform_n65536.f64
+  MATCH shipped
+ff2dc640045a76795fd73c20e2a8af769c46615ed30a1c9dda65164c386e72af  normal_n16384.f64
+  MATCH shipped
+dda323b1420d1f0c1a30cbffd55ba5ea7cc171ab79dcce6a5eb303250fa8aa7e  normal_n65536.f64
+  MATCH shipped
+a85744400fa85395d964001c4e16cd1d43a5469a6b72b843554bf2f1983b489c  lognormal_n16384.f64
+  MATCH shipped
+1ce1dc8d689a90a85d0d71efbc1d48217e3e6a0e9e151f555213c79eb0026c25  lognormal_n65536.f64
+  MATCH shipped
+04260b144005f13bacb1989e19c01c5a80bfc0290512040f5e787bad3df9fb20  audio_prefix_n65536.f64
+d5d6de8da523a3edbb01426bf91d112319b24923dedbf4c83186c9686dc8fcb5  gpt2_h17_prefix_n65536.f64
+HASH_SYNTH MATCH: local generator bit-identical to shipped box files

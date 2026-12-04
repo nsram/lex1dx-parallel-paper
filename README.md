@@ -1,40 +1,38 @@
 # lex1dx-parallel-paper
 
-Replication material for the paper *Bit-Reproducible Multicore Scalar Quantization: Determinism Design and Verification of lex1dx* by N. Sriram (draft dated 29 November 2026).
+Replication material for the paper *Bit-Reproducible Multicore Scalar Quantization: Determinism Design and Verification of lex1dx* by N. Sriram (draft dated 2 December 2026). The draft leads with Proposition 3.1; the table and figure numbers are unchanged.
 
 lex1dx is the C++ library [nsram/lex1dx](https://github.com/nsram/lex1dx). The paper describes its multicore path, which returns the same bits as the serial path at every thread count. This repository holds:
 
-- the replication package: the tested library source, the vendored third-party code, the shipped inputs, the driver `run/final.sh` and its step scripts;
-- the outputs of the Mac run behind every Mac number in the paper;
+- the replication package: the tested library source (lex1dx commit `b5ae34f` on `dev-0.2.0-on-0.1.7`), the vendored third-party code, the shipped inputs, the driver `run/final.sh` and its step scripts;
+- the outputs of the Mac run behind every Mac number in the paper, and the Linux box outputs behind the box rows of Tables 2 and 4;
 - the generated tables and figure that the scripts rebuild from those outputs, and the scripts;
 - `misc/`: files the paper does not use.
 
 The paper TeX source and PDF are not included.
 
-The package is archived on Zenodo. The concept DOI, which always resolves to the latest version, is [10.5281/zenodo.24667213](https://doi.org/10.5281/zenodo.24667213). The version that matches the paper is v1.1.0, [10.5281/zenodo.24670675](https://doi.org/10.5281/zenodo.24670675).
+The package is archived on Zenodo. The concept DOI, which always resolves to the latest version, is [10.5281/zenodo.24667213](https://doi.org/10.5281/zenodo.24667213). The earlier release v1.1.0 is [10.5281/zenodo.24670675](https://doi.org/10.5281/zenodo.24670675). TODO (version DOI of the release that matches this draft, once deposited).
 
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `tables/` | The generated fragments of Tables 5, 9 and 10. |
+| `tables/` | The generated fragments of Tables 5, 9 and 10 (the paper's Table 5 is the thread sweep, Table 9 the REE table, Table 10 the memory table). |
 | `figs/` | Figure 1. |
 | `scripts/` | `figs_tables.sh` rebuilds those tables and the figure from a run's `out/` folder and compares them with `tables/` and `figs/` (`make_figs.py`, `lexdata.py`). |
 | `replication/` | The replication package. Run everything from this folder. |
-| `replication/lex1dx/` | The C++ library at the tested revision, lex1dx dev-0.2.0 commit `c7e4db4` (v0.1.5 commit `5ce6ecc` plus the parallel changes in `replication/patches/`). |
-| `replication/run/` | `final.sh` (the driver), the scripts its steps call, and `collapse_threads.sh` (not a driver step). |
+| `replication/lex1dx/` | The C++ library at the tested revision, lex1dx commit `b5ae34f` on `dev-0.2.0-on-0.1.7` (v0.1.5 commit `5ce6ecc` plus the parallel changes in `replication/patches/`). The patch applied with `patch -p1` to the same files of `5ce6ecc` gives these sources, and `run/vs_serial.sh` reverses it to rebuild 0.1.5. |
+| `replication/run/` | `final.sh` (the driver), the scripts its steps call, and six scripts that are not driver steps: `collapse_threads.sh`, `fma_fastmath.sh`, `toms_full.sh`, `toms_identity.sh`, `range_check_removed.sh` and `sig5_serial_exceptions.sh`. |
 | `replication/bench/`, `replication/stress/`, `replication/proof/` | Timing and control cells, stress and targeted tests, the two proof-model checks. |
 | `.github/workflows/xplat-identity.yml` | Manual GitHub Actions run of the identity step on Linux, Windows (MSVC), macOS arm64 and macOS Intel (see "Cross-platform check on GitHub"). |
-| `replication/checks/` | Guard, pool and 0.1.5-comparison programs, with the expected outputs (`checks/README.md`). |
+| `replication/checks/` | Guard, pool and 0.1.5-comparison programs, the range-check-removed driver, the Sig5 serial-exception counter, and their expected outputs (`checks/README.md`). |
 | `replication/vendor/boost_sort/` | Boost.Sort 1.83 headers with the Boost.Config and Boost.TypeTraits headers they include (Boost Software License 1.0). |
 | `replication/bench/weighted_wilber/` | The Wilber solver from kmeans1d (MIT), patched copy used for the Wilber baseline (see `ORIGIN`). |
 | `replication/data/` | Shipped inputs, their hashes, the Linux reference outputs, and fetch instructions for the real inputs (`data/README.md`). |
 | `replication/docs/discarded_designs.md` | The designs tried and dropped, with their numbers (paper Section 6). |
 | `replication/assemble.sh`, `MANIFEST.sha256` | Source check: `cmp` of every `lex1dx.cpp` and `par.hpp` copy, and SHA-256 of both files and the patch. |
-| `results/mac_out/` | The Mac run behind the paper, every step except identity (see "Results"). |
-| `results/mac_identity_out/` | The identity step of the Mac run. |
-| `results/mac_final4_out/` | The last four Mac steps: ctest, sanitizers, guard_pool and vs_serial. |
-| `results/mac_collapse_threads_out/` | The Collapse thread scan behind Table 8. |
+| `results/mac_run_20261202/` | The Mac run behind the paper: identity gate, the sixteen steps of `final.sh` (`final/`) and the Collapse thread scan (`collapse_threads/`), verbatim as `toms_full.sh` wrote them (see "Results"). |
+| `results/box_out/` | The Linux x86_64 box outputs behind the box rows of Tables 2 and 4, and the two Section 3.7 checks (see "Results"). |
 | `run/collapse_threads.sh` | Repo-root helper that runs `replication/run/collapse_threads.sh`. |
 | `results/SOURCES.md`, `results/SHA256SUMS` | Where each results file came from, and its hash. |
 | `misc/data_synth/` | Byte-identical copies of the six shipped inputs in the layout `run/gen_synth.py` writes, with their manifests. The driver does not read them. |
@@ -43,7 +41,7 @@ The package is archived on Zenodo. The concept DOI, which always resolves to the
 
 ## Requirements
 
-- A C++17 compiler (Apple clang 17.0.0 and GCC 14.2 were used) and CMake 3.21 or later.
+- A C++17 compiler (Apple clang 17.0.0 on the Mac; GCC 14.2 and Clang 19.1.7 on Linux x86_64) and CMake 3.21 or later.
 - Python 3 with NumPy. NumPy generates and sorts the large synthetic inputs.
 - For `scripts/figs_tables.sh`: pandas and matplotlib as well (`requirements.txt`).
 - No network access and no system Boost. On macOS the driver keeps the machine awake with `caffeinate`.
@@ -68,7 +66,7 @@ REAL_DIR=/path/to/real bash run/final.sh   # real inputs from another folder
 - Each step run appends a row to `out/manifest.tsv`: step, status, start, end, command, output folders.
 - `out/summary.md` lists the steps, their wall times and the cell counts.
 
-On an Apple M3 Max (16 threads) the first twelve steps took 29 minutes without the real inputs. A `QUICK=1` dry run of those twelve on an 8-core Linux machine took 7 minutes. The last four steps (`ctest`, `sanitizers`, `guard_pool`, `vs_serial`) took 2 minutes there under `QUICK=1`, and 3 minutes 40 seconds on the Mac: ctest 7/7, sanitizers 17 runs with 0 reports, guard_pool 3/3, vs_serial 800 cases with 736 identical, 64 guard rejects and 0 other differences. Those Mac outputs are in `results/mac_final4_out/`.
+On an Apple M3 Max (16 threads) the sixteen steps took 37 minutes 45 seconds with the real inputs (the sum of the step times in `results/mac_run_20261202/final/summary.md`); the whole `toms_full.sh` run, with the identity gate and the Collapse thread scan, took 44 minutes. On an 8-core Linux machine, without the real inputs, a `QUICK=1` run of all sixteen steps took 9 minutes. The Mac figures for the last four steps are ctest 8/8, sanitizers 17 runs with 0 reports, guard_pool 3/3 and vs_serial 800 cases with 736 identical, 64 guard rejects and 0 other differences. On Linux the same steps give ctest 9/9, sanitizers 19 runs with 0 reports, guard_pool 3/3 and the same vs_serial counts (`results/box_out/`).
 
 The `sanitizers` step builds with the driver's compiler. On macOS it leaves out `test_pool_ctor_fail`, which needs `dlsym(RTLD_NEXT)`, and turns LeakSanitizer off. The library's own script gives the full Linux set with GCC:
 
@@ -77,29 +75,31 @@ BOOST_SORT_INC=$PWD/vendor/boost_sort bash lex1dx/cpp/stress/run_sanitizers.sh a
 BOOST_SORT_INC=$PWD/vendor/boost_sort bash lex1dx/cpp/stress/run_sanitizers.sh tsan out/sanitizers_tsan
 ```
 
-These runs include the Linux-only test `test_pool_ctor_fail`, which prints `cases=28 failures=0`. Results are in `summary.txt` of each output folder.
+These runs include the Linux-only test `test_pool_ctor_fail`, which prints `cases=28 failures=0`. The `sanitizers` step gives 19 runs on Linux (ASan 10, TSan 9) and 17 on macOS (ASan 9, TSan 8). Results are in `summary.txt` of each output folder.
 
 ### Steps and outputs
 
 | Step | What it runs | Output under `out/` | Paper evidence |
 |---|---|---|---|
-| `identity` | `run/hash_synth.sh`, `run/identity_shipped.sh`: 240 cells on the shipped inputs at 1, 2, 4, 8 and all threads, against `data/box_reference.csv` | `identity_shipped/`, `hashes/` | Tables 3 and 4 |
-| `sweep` | `run/scaling_run.py --serial`: 27 inputs, k = 64, 256, 512: sort, exact Wilber, Tuned, Sig5 | `scaling/runs.csv`, `scaling/run.log` | Tables 9 and 10, serial and Wilber times |
+| `identity` | `run/hash_synth.sh`, `run/identity_shipped.sh`: 240 cells on the shipped inputs at 1, 2, 4, 8 and all threads, against `data/box_reference.csv` | `identity_shipped/`, `hashes/` | Tables 2 and 3 |
+| `sweep` | `run/scaling_run.py --serial`: 27 inputs, k = 64, 256, 512: sort, exact Wilber, full (`tuned` in the logs), Sig5 | `scaling/runs.csv`, `scaling/run.log` | Tables 9 and 10, serial and Wilber times |
 | `bigthr` | `run/scaling_run.py --big-threads`: nine inputs of 4M values or more, k = 256, 1 to 16 threads | `scaling/runs.csv` | Table 5, Figure 1, thread speedups |
 | `real` | repeated calls on audio, GPT-2 h17 and h35 (3 sessions of 5 calls) | `real/cells.log` | speedup ranges on the real inputs |
-| `e2e` | `run/e2e.sh --small --large`: unsorted calls, `std::sort` and the parallel sort | `e2e/runs.csv` | Table 6, e2e rows of Table 4 |
+| `e2e` | `run/e2e.sh --small --large`: unsorted calls, `std::sort` and the parallel sort | `e2e/runs.csv` | Table 6, e2e rows of Table 3 |
 | `timer` | clock resolution | `timer/timer.log` | timer check in Section 4 |
 | `bwtax` | triad bandwidth, phase sweeps, standalone ordered passes | `bwtax/{stream,phases,tax}/cells.log` | Sections 5.4 and 5.5 |
 | `controls` | Boost.Sort and Wilber controls, stock versus relaxed fit at 1 to 16 threads | `controls/{e2e,wilber,fit}.log` | sort and Wilber controls, relaxed fit |
 | `collapse` | Collapse stock path versus compact path, 1 to 16 threads | `collapse/cells.log` | cross-check of Table 7 |
-| `spread` | six inputs of 2^22 and 2^23 values, Sig5 and Tuned at 1, 8 and 16 threads, 3 sessions of 5 calls; Collapse split, relaxed control, guard loop, Wilber DP | `spread/{head,coll,ctrl,guard,wilber}/cells.log`, `spread/input.txt` | headline speedup range, Table 7, Sections 5.4 and 5.5 |
-| `fma` | floating-point contraction check with the local compiler | `fma/summary.txt` | Table 2, Mac rows |
-| `stress` | `run/stress.sh`: stress set, targeted tests, proof models | `stress/` | Table 3 |
-| `ctest` | `run/ctest.sh`: the library's CMake tests (7 on macOS, 8 on Linux) | `ctest/` | Table 3, unit tests |
-| `sanitizers` | `run/sanitizers.sh`: ASan with UBSan, then TSan, on the tests and two stress programs | `sanitizers/{asan,tsan}/summary.txt` | Table 3, sanitizers |
+| `spread` | six inputs of 2^22 and 2^23 values, Sig5 and full at 1, 8 and 16 threads, 3 sessions of 5 calls; Collapse split, relaxed control, guard loop, Wilber DP | `spread/{head,coll,ctrl,guard,wilber}/cells.log`, `spread/input.txt` | headline speedup range, Table 7, Sections 5.4 and 5.5 |
+| `fma` | floating-point contraction check with the local compiler | `fma/summary.txt` | Table 4, GCC and Apple clang rows (Clang 19.1.7 and `-ffast-math`: `run/fma.sh` with `CXX=clang++-19 FMA_TAG=fma_clang19`, and `run/fma_fastmath.sh`) |
+| `stress` | `run/stress.sh`: stress set, targeted tests, proof models | `stress/` | Table 2 |
+| `ctest` | `run/ctest.sh`: the library's CMake tests (8 on macOS, 9 on Linux) | `ctest/` | Table 2, unit tests |
+| `sanitizers` | `run/sanitizers.sh`: ASan with UBSan, then TSan, on the tests and two stress programs | `sanitizers/{asan,tsan}/summary.txt` | Table 2, sanitizers |
 | `guard_pool` | `run/guard_pool.sh`: pool rounding mode, inputs near the largest double, weighted guard, each against `checks/expected/` | `guard_pool/summary.txt` | Section 3.1 |
-| `vs_serial` | `run/vs_serial.sh`: 800 public-API cases against serial lex1dx 0.1.5, rebuilt by reversing the patch | `vs_serial/summary.txt` | Table 3, comparison with 0.1.5 |
-| `collapse_threads` (script) | `run/collapse_threads.sh`: Tuned Collapse at every thread count from 1 to 16 on uniform 2^23 input, k=256. Not a step of `final.sh`. From the repository root or from `replication/`: `bash run/collapse_threads.sh` | `collapse_threads/summary.txt` | Table 8 |
+| `vs_serial` | `run/vs_serial.sh`: 800 public-API cases against serial lex1dx 0.1.5, rebuilt by reversing the patch | `vs_serial/summary.txt` | Table 2, comparison with 0.1.5 |
+| `collapse_threads` (script) | `run/collapse_threads.sh`: Collapse of full (method `tuned`) at every thread count from 1 to 16 on uniform 2^23 input, k=256. Not a step of `final.sh`. From the repository root or from `replication/`: `bash run/collapse_threads.sh` | `collapse_threads/summary.txt` | Table 8 |
+| `range_check_removed` (script) | `run/range_check_removed.sh`: seven weighted cases at 1 and 8 threads against a scratch copy of the library with the two weighted range-check throws removed. Not a step of `final.sh`. From `replication/`: `bash run/range_check_removed.sh` | `range_check_removed/range_check_removed.out` | Section 3.7, the build without the range check |
+| `sig5_serial_exceptions` (script) | `run/sig5_serial_exceptions.sh`: the Sig5 stress test with a counter for serial exceptions in the complete-fit part. Not a step of `final.sh`. From `replication/`: `bash run/sig5_serial_exceptions.sh` | `sig5_serial_exceptions/sig5_serial_exceptions.out` | Section 3.7, 117,504 cases and 0 serial exceptions |
 
 ### Cross-platform check on GitHub
 
@@ -119,48 +119,61 @@ On Windows `scale_cell` does not report peak memory. A manual run of the workflo
 
 ## Paper tables and figures
 
+Mac paths are under `results/mac_run_20261202/final/` (abbreviated `M/`) and `results/mac_run_20261202/` (`M0/`). Box paths are under `results/box_out/`.
+
 | Paper item | Step | Result file in this repository | Rebuilt by `scripts/figs_tables.sh` |
 |---|---|---|---|
 | Table 1 (phases) | none, descriptive | | |
-| Table 2 (contraction), Mac rows | `fma` | `results/mac_out/fma/summary.txt` | |
-| Table 3 (verification) | `stress`, `identity`, `sweep`/`bigthr`, `ctest`, `sanitizers`, `vs_serial` | `results/mac_out/stress/*.log`, `results/mac_identity_out/identity_shipped/summary.md`, `results/mac_out/scaling/runs.csv`, `results/mac_final4_out/ctest/ctest.log`, `results/mac_final4_out/sanitizers/{asan,tsan}/summary.txt`, `results/mac_final4_out/vs_serial/summary.txt` | stress, proof and thread-identity numbers, in `regen/numbers.csv` |
-| Table 4 (cross-platform) | `identity`, `e2e` | `results/mac_identity_out/identity_shipped/identity.csv` against `replication/data/box_reference.csv`; `results/mac_out/e2e/runs.csv` | |
-| Table 5 (thread sweep) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_threads_phase.tex` |
-| Figure 1 (phase breakdown) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `figs/fig_phase_breakdown.pdf` |
-| Table 6 (end-to-end) | `e2e` | `results/mac_out/e2e/runs.csv` | |
-| Table 7 (Collapse split) | `spread` | `results/mac_out/spread/coll/cells.log` | |
-| Table 8 (Collapse thread scan) | `run/collapse_threads.sh` | `results/mac_collapse_threads_out/summary.txt` | |
-| Table 9 (REE) | `sweep` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_ree.tex` |
-| Table 10 (memory) | `bigthr` | `results/mac_out/scaling/runs.csv` | yes, `tables/tab_memory.tex` |
+| Table 2 (verification), Mac column | `stress`, `ctest`, `sanitizers`, `vs_serial`, `guard_pool` | `M/stress/*.log`, `M/ctest/ctest.log`, `M/sanitizers/{asan,tsan}/summary.txt`, `M/vs_serial/summary.txt`, `M/guard_pool/summary.txt` | |
+| Table 2 (verification), box column | the same steps | `results/box_out/` (see its `README.md`) | |
+| Table 3 (cross-platform) | `identity`, `e2e` | `M/identity_shipped/identity.csv` against `replication/data/box_reference.csv`; `M/e2e/runs.csv`; `M0/identity/summary.txt` | |
+| Table 4 (contraction), Apple clang rows | `fma` | `M/fma/summary.txt` | |
+| Table 4 (contraction), GCC and Clang 19.1.7 rows | `fma`, `fma_fastmath.sh` | `results/box_out/` | |
+| Table 5 (thread sweep) | `bigthr` | `M/scaling/runs.csv` | yes, `tables/tab_threads_phase.tex` |
+| Figure 1 (phase breakdown) | `bigthr` | `M/scaling/runs.csv` | yes, `figs/fig_phase_breakdown.pdf` |
+| Table 6 (end-to-end) | `e2e` | `M/e2e/runs.csv` | |
+| Table 7 (Collapse split) | `spread` | `M/spread/coll/cells.log` | |
+| Table 8 (Collapse thread scan) | `run/collapse_threads.sh` | `M0/collapse_threads/summary.txt` | |
+| Table 9 (REE) | `sweep` | `M/scaling/runs.csv` | yes, `tables/tab_ree.tex` |
+| Table 10 (memory) | `bigthr` | `M/scaling/runs.csv` | yes, `tables/tab_memory.tex` |
 | Table 11 (discarded designs) | none | `replication/docs/discarded_designs.md` | |
 | Table 12 (package index) | none | this README | |
-| Bandwidth, ordered passes, relaxed fit, guard loop | `bwtax`, `controls`, `spread` | `results/mac_out/bwtax/`, `results/mac_out/controls/`, `results/mac_out/spread/` | |
-| Timer check, Mac | `timer` | `results/mac_out/timer/timer.log` | |
-| Real-input speedups | `real` | `results/mac_out/real/cells.log` | |
+| Bandwidth, ordered passes, relaxed fit, guard loop | `bwtax`, `controls`, `spread` | `M/bwtax/`, `M/controls/`, `M/spread/` | |
+| Timer check, Mac | `timer` | `M/timer/timer.log` | |
+| Real-input speedups | `real` | `M/real/cells.log` | |
+| Section 3.7, range check removed | `run/range_check_removed.sh` | `results/box_out/range_check_removed/` against `replication/checks/expected/range_check_removed.out` | |
+| Section 3.7, Sig5 serial exceptions | `run/sig5_serial_exceptions.sh` | `results/box_out/sig5_serial_exceptions/` against `replication/checks/expected/sig5_serial_exceptions.out` | |
 
-All timings in the paper come from the Mac. Some checks in the paper come from Linux x86_64 with GCC 14.2: the reference outputs for the cross-platform check, the Linux FMA builds and the pool constructor test. The Mac also ran ctest, the sanitizers, the pool rounding and range-guard checks, and the serial-path comparison; those outputs are in `results/mac_final4_out/`. Apart from `replication/data/box_reference.csv` and `replication/checks/expected/`, the Linux outputs are not in this repository. Four numbers are quoted from the lex1dx paper (doi:10.5281/zenodo.24543220).
+All timings in the paper come from the Mac. The checks that ran on Linux x86_64 with GCC 14.2 (the box) are the reference outputs for the cross-platform check, the Linux contraction builds with GCC and Clang 19.1.7, the box column of Table 2, the pool constructor test, the build without the weighted range check, and the Sig5 serial-exception counter; their outputs are in `results/box_out/`, apart from `replication/data/box_reference.csv` and `replication/checks/expected/`, which hold the recorded expected outputs. The Mac also ran ctest, the sanitizers, the pool rounding and range-guard checks, and the serial-path comparison. Four numbers are quoted from the lex1dx paper (doi:10.5281/zenodo.24543220).
 
 To check the rebuilt items:
 
 ```
 pip install -r requirements.txt
-bash scripts/figs_tables.sh                      # from results/mac_out; expect "same" for all four files
+bash scripts/figs_tables.sh                      # from results/mac_run_20261202/final; expect "same" for all four files
 bash scripts/figs_tables.sh replication/out      # from your own run
 ```
 
+The three fragments and Figure 1 are named by content (`tab_threads_phase`, `tab_ree`, `tab_memory`, `fig_phase_breakdown`), not by table number. The script writes fresh copies under `regen/`. To refresh the committed copies after a paper restructure, copy those files into `tables/` and `figs/` and update the table numbers in this README if they change.
+
+To check the results files against their hashes: `cd results && shasum -a 256 -c SHA256SUMS` (or `sha256sum -c SHA256SUMS`). The file lists every file under `results/` except itself.
+
 ## Results
 
-The Mac run used Apple M3 Max (16 hardware threads), macOS 15.8.1, Apple clang 17.0.0, on 29 November 2026. It ran in two sessions in the same folder: the first without the real inputs, the second with them. `results/SOURCES.md` says which session each file comes from.
+### Mac run: `results/mac_run_20261202/`
 
-- `results/mac_out/` is the folder after the second session, without the identity outputs. The `real` step and the real-input cells of `sweep` and `bigthr` come from the second session.
-- `results/mac_identity_out/` holds the identity outputs of the first session: 240 cells, 0 mismatches, `PASS`. The second session's identity outputs are not used. In that session an earlier version of the driver overwrote the identity step's sorted copy of `lognormal_n65536` with the sweep's locally generated input of the same name. The identity step now sorts into `work/shipped_<name>.sorted.f64`, so the two inputs no longer collide.
-- The step now called `spread` was named `retime` when these outputs were written. The folder is renamed to `spread/`. File contents are unchanged, so `summary.md` and `timeline.txt` still say `retime`.
-- The logs keep the absolute paths of the Mac folder they ran in.
-- After the run, `replication/bench/scale_cell.cpp` gained a `_WIN32` guard around `getrusage` for the Windows job of the workflow. The code built on Linux and macOS is unchanged. `run/common.sh` gained `PACK_TARGETS` and the four new steps were added; the run used neither.
-- After the twelve-step run, one test file changed: the unused variable `go` was removed from `test_prof_isolation.cpp` (in `replication/lex1dx/cpp/tests/`, `replication/stress/` and the patch). The last four Mac steps used that revised test file.
-- `results/mac_final4_out/` holds the last four steps, run on the same Mac on 29 November 2026 from 13:24 to 13:27 (America/New_York): ctest 7/7, sanitizers 17 runs with 0 reports, guard_pool 3/3, vs_serial 800 cases with 736 identical, 64 guard rejects and 0 other differences.
-- After the Mac runs, `replication/lex1dx/cpp/src/par.hpp` and `replication/lex1dx/CMakeLists.txt` were updated to lex1dx dev-0.2.0 commit `c7e4db4`, the Windows pool fix, and the patch was regenerated. The fix changes no numerical outputs. The `par.hpp` and patch hashes in the Mac `env.txt` files are the earlier files.
-- `results/mac_collapse_threads_out/` holds the Collapse thread scan, run on the same Mac on 29 November 2026 from 22:23 to 22:24 (America/New_York): Tuned Collapse on uniform 2^23 input, k=256, five repeats at each thread count from 1 to 16, one result hash at all 85 timed calls. Collapse improved through 11 threads and was slower from 12 threads on. This is Table 8 of the paper. The `par.hpp` and patch hashes in its `env.txt` match `results/mac_final4_out/`, not the later c7e4db4 files.
+The Mac run used an Apple M3 Max (16 hardware threads), macOS 15.8.1 and Apple clang 17.0.0. It ran on 2 December 2026 from 12:19 to 13:03 (America/New_York, 2664 s) as one invocation of `replication/run/toms_full.sh`, with the real inputs present, on lex1dx commit `b5ae34f` (git tree `bb6338f9`). The folder is the tarball the script wrote (`toms_full-Mina-20261202T121908.tar.gz`, sha256 `9d641d86f443b6f9ad15dc0bce61543037fb9e0618e415589037865dc60a0e47`), unpacked; only the line endings of its CSV files were changed from CRLF to LF (see `results/SOURCES.md`).
+
+- `identity/` is the identity gate, which runs first: a battery and the 36 paper dumps at 1, 2, 4 and 8 threads (and the default), and the two-input `idt2` check. The gate passes on cross-thread equality on that machine (`identity_failures=0`). Comparisons with the Linux box's hashes are printed as `INFO` and are not pass criteria, because the normal and lognormal inputs depend on the local NumPy and libm.
+- `final/` is `out/` of `run/final.sh`: all sixteen steps. `final/identity_shipped/` holds the 240 shipped-input cells: 0 mismatches against one thread and against `replication/data/box_reference.csv`. Counts of the last four steps: ctest 8/8 (no `test_pool_ctor_fail` on macOS), sanitizers 17 runs (ASan 9, TSan 8) with 0 reports, guard_pool 3/3, vs_serial 800 cases with 736 identical, 64 guard rejects and 0 other differences.
+- `collapse_threads/` is the Collapse thread scan behind Table 8: Collapse of full (method `tuned`) on uniform 2^23 input, k=256, five repeats at each thread count from 1 to 16, one result hash at all 85 timed calls.
+- `EXIT.txt`, `run_header.txt` and `README.txt` are the script's own notes. The `README.txt` points at result folders of an earlier layout; the names under `final/` are the ones in this repository.
+- The logs keep the absolute paths and the host name of the Mac. The `env.txt` of `final/` records the package's patch file and commit `5ce6ecc` from the folder it ran in. The library sources of the run were the checkout of `b5ae34f`: `lex1dx_cpp_sha256` and `par_hpp_sha256` in that `env.txt` equal the values in `replication/MANIFEST.sha256`.
+- `replication/data/toms_mac_pins.txt` lists the hashes of the Mac's generated synthetic inputs (informational), and `replication/data/toms_paper_dumps/` the reference dumps that the gate compares at the thread counts above.
+
+### Box outputs: `results/box_out/`
+
+`results/box_out/README.md` describes the Linux x86_64 outputs behind the box column of Table 2, every row of Table 4 that ran on Linux, and the two Section 3.7 checks, and how they were produced.
 
 ## License
 

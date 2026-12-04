@@ -1,4 +1,4 @@
 # SHA-256 of the tested library sources and the parallel patch. Checked by assemble.sh.
-1fc91ce34c42978bf17cdd7957e5057749ac9127bc75990be0c065f0cacc273b  lex1dx/cpp/src/lex1dx.cpp
-c2836f2cef2659123e5104c83dfdb44e108bc4f18105671a6229eb908d868f6e  lex1dx/cpp/src/par.hpp
-bcf1ff6ad3a2488d62eebbb96c1324faffeb9f474d3df5661323efa755283f11  patches/lex1dx_0.2.0_vs_0.1.5.patch
+e7b6b0135095d793ed22192521cb42ccad3d3b1a4e3f1475cc37db0606b51408  lex1dx/cpp/src/lex1dx.cpp
+f6afd7ad7bbd9dbdf59d332559a0bfc5d03b5cdde9d064b60b0121bb4d7489a3  lex1dx/cpp/src/par.hpp
+ec8b6cf3b94d68f9279bb5e110193b6a93daeb57361ad091e6a2197a47fdf181  patches/lex1dx_0.2.0_vs_0.1.5.patch

@@ -1,0 +1,17 @@
+-- lex1dx: Boost.Sort found (/Users/sriram/Desktop/Learning/Lex/toms/run/lex1dx-parallel-paper/replication/work/toms_run/vendor/boost_sort); parallel sort enabled
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/sriram/Desktop/Learning/Lex/toms/run/lex1dx-parallel-paper/replication/work/toms_run/build
+[  4%] Built target fp_env
+[ 10%] Built target txt_to_f64
+[ 12%] Built target f32_to_f64
+[ 16%] Built target timer_check
+[ 37%] Built target lex1dx
+[ 58%] Built target e2e_cell
+[ 62%] Built target lex1dx_relaxed
+[ 70%] Built target scale_cell
+[ 79%] Built target controls_cell
+[ 87%] Built target bw_tax_cell
+[ 87%] Built target timing_cell
+[ 91%] Built target timing_relaxed
+[100%] Built target controls_relaxed

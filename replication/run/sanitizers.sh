@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sanitizer runs on the library and its tests (Table 3, sanitizers): ASan+UBSan, then TSan.
+# Sanitizer runs on the library and its tests (Table 2, sanitizers): ASan+UBSan, then TSan.
 # The same set as lex1dx/cpp/stress/run_sanitizers.sh, without GNU timeout. On macOS test_pool_ctor_fail is left out
 # (dlsym(RTLD_NEXT)) and LeakSanitizer is off (Apple clang has none on arm64). QUICK=1 runs the unit tests only.
 # SAN_CONFIGS="asan tsan" picks the configurations. Output: out/sanitizers/<config>/summary.txt.

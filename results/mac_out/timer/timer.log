@@ -1,5 +1,0 @@
-TIMER clock=std::chrono::steady_clock
-TIMER samples=200000 zero_deltas=98052 min_positive_s=4.100e-08 (41.0 ns)
-TIMER busy_target_s=0.050 busy_measured_s=0.050000 rel_err=0.000
-TIMER sleep_target_s=0.020 sleep_measured_s=0.030022 rel_err=0.501
-TIMER status=ok

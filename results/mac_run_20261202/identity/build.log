@@ -1,0 +1,22 @@
+[ 33%] Building CXX object lex/CMakeFiles/lex1dx.dir/cpp/src/atoms.cpp.o
+[ 33%] Building CXX object lex/CMakeFiles/lex1dx.dir/cpp/src/exact.cpp.o
+[ 33%] Building CXX object lex/CMakeFiles/lex1dx.dir/cpp/src/collapse.cpp.o
+[ 33%] Building CXX object lex/CMakeFiles/lex1dx.dir/cpp/src/refine.cpp.o
+[ 41%] Building CXX object lex/CMakeFiles/lex1dx.dir/cpp/src/sort.cpp.o
+[ 50%] Building CXX object lex/CMakeFiles/lex1dx.dir/cpp/src/lex.cpp.o
+[ 58%] Building CXX object lex/CMakeFiles/lex1dx.dir/cpp/src/lex1dx.cpp.o
+[ 66%] Building CXX object lex/CMakeFiles/lex1dx.dir/third_party/kmeans1d/interval_sum.cpp.o
+[ 75%] Building CXX object lex/CMakeFiles/lex1dx.dir/third_party/kmeans1d/kmeans_wilber.cpp.o
+[ 83%] Linking CXX static library liblex1dx.a
+[ 83%] Built target lex1dx
+[ 91%] Building CXX object CMakeFiles/battery.dir/battery.cpp.o
+[100%] Linking CXX executable battery
+[100%] Built target battery
+[ 83%] Built target lex1dx
+[ 91%] Building CXX object CMakeFiles/paper.dir/paper.cpp.o
+[100%] Linking CXX executable paper
+[100%] Built target paper
+[ 83%] Built target lex1dx
+[ 91%] Building CXX object CMakeFiles/idt2.dir/idt2.cpp.o
+[100%] Linking CXX executable idt2
+[100%] Built target idt2

@@ -1,0 +1,21 @@
+Test project /Users/sriram/Desktop/Learning/Lex/toms/run/lex1dx-parallel-paper/replication/work/toms_run/work/ctest
+    Start 1: edge
+1/8 Test #1: edge .............................   Passed    0.15 sec
+    Start 2: quality
+2/8 Test #2: quality ..........................   Passed    0.11 sec
+    Start 3: agree
+3/8 Test #3: agree ............................   Passed    0.12 sec
+    Start 4: review
+4/8 Test #4: review ...........................   Passed    0.10 sec
+    Start 5: pool_ex
+5/8 Test #5: pool_ex ..........................   Passed    0.11 sec
+    Start 6: prof_isolation
+6/8 Test #6: prof_isolation ...................   Passed    0.75 sec
+    Start 7: weighted_guard
+7/8 Test #7: weighted_guard ...................   Passed    0.14 sec
+    Start 8: guarded
+8/8 Test #8: guarded ..........................   Passed    0.21 sec
+
+100% tests passed out of 8
+
+Total Test time (real) =   1.71 sec

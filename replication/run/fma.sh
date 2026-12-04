@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Floating-point contraction check with this machine's compiler. From the pack folder:  bash run/fma.sh
+# Floating-point contraction check with this machine's compiler. From the replication folder:  bash run/fma.sh
+# (Table 4 of the paper). Other compilers: CXX=clang++-19 FMA_TAG=fma_clang19 bash run/fma.sh writes out/fma_clang19/.
 # Builds scale_cell three ways and runs the shipped inputs (Tuned and Sig5, k=64,256,512, 1 and 8
 # threads) against data/box_reference.csv:
 #   stock          -O3 -ffp-contract=off                   (the contract build)
@@ -13,7 +14,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 require_tools
-O=out/fma; W=work/fma; rm -rf "$W"; mkdir -p "$O" "$W"
+TAG="${FMA_TAG:-fma}"; O=out/$TAG; W=work/$TAG; rm -rf "$W"; mkdir -p "$O" "$W"
 ARCH=""; [[ "$(uname -m)" == "x86_64" ]] && ARCH="-march=native"
 cp -R lex1dx/cpp lex1dx/third_party "$W/"
 mkdir -p "$W/tree_nopragma"; mv "$W/cpp" "$W/third_party" "$W/tree_nopragma/"
@@ -51,7 +52,7 @@ count_fma() { local n=0 o
 FAIL=0; : > "$O/summary.txt"
 for v in stock fast nopragma_fast; do
   if build "$v" > "$O/build_$v.log" 2>&1; then echo "$v flags=\"$(flags $v)\" fma_insns_in_lib=$(count_fma $v)" | tee -a "$O/summary.txt"
-  else echo "$v BUILD_FAIL (see out/fma/build_$v.log)" | tee -a "$O/summary.txt"; FAIL=1; fi
+  else echo "$v BUILD_FAIL (see $O/build_$v.log)" | tee -a "$O/summary.txt"; FAIL=1; fi
 done
 LIST="uniform_n16384 uniform_n65536 normal_n16384 normal_n65536 lognormal_n16384 lognormal_n65536 audio_prefix_n65536 gpt2_h17_prefix_n65536"
 for n in $LIST; do

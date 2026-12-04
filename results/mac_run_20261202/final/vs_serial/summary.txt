@@ -1,0 +1,1 @@
+cases=800 identical=736 guard_rejects=64 other_differences=0 thread_settings_identical=1 status=ok

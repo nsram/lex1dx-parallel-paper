@@ -1,0 +1,7 @@
+stock flags="-O3 -DNDEBUG -ffp-contract=off" fma_insns_in_lib=0
+fast flags="-O3 -DNDEBUG -march=native -ffp-contract=fast" fma_insns_in_lib=0
+nopragma_fast flags="-O3 -DNDEBUG -march=native -ffp-contract=fast" fma_insns_in_lib=167
+stock identity_exit=0 cells=96 box_mismatch=0 serial_mismatch=0
+fast identity_exit=0 cells=96 box_mismatch=0 serial_mismatch=0
+nopragma_fast identity_exit=1 cells=96 box_mismatch=94 serial_mismatch=0
+script_failures=0

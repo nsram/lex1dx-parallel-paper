@@ -1,0 +1,4 @@
+ok uniform_n8388608.f64 N=8388608 sha256=346bb85acf74d710e03257b6431e26c4dbae80f1cfb28ba4fdfec2e5308809d1
+ok normal_n8388608.f64 N=8388608 sha256=0c432657f61d46643d15bec40136c6aeef68efece9061dfed2976bf9e6784ca4
+ok lognormal_n8388608.f64 N=8388608 sha256=c6fcc5270db274a4a67bff6cdda2075defc72c0410919d48671d942b3285e273
+generated 3 files under work/synth (manifest not rewritten)

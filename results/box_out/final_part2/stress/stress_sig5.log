@@ -1,0 +1,24 @@
+A. group_fast vs group_fast_par
+   cases so far 42336 mismatches 0
+B. weighted precision-0 Atoms
+   cases 6048 mismatches 0
+C. cluster() Sig5
+   cases 69120
+coverage verification_fallbacks denormal_inputs = 0, all other inputs = 0
+coverage group_par_calls = 14712
+coverage group_par_calls_total = 73572
+coverage group_par_fallbacks = 0
+coverage group_par_fallbacks_total = 0
+coverage group_split_points_moved_off_even_split = 552660
+coverage sig_0 = 302
+coverage sig_10 = 178
+coverage sig_12 = 14
+coverage sig_13 = 16
+coverage sig_14 = 26
+coverage sig_15 = 98
+coverage sig_5 = 4596
+coverage sig_6 = 292
+coverage sig_7 = 22
+coverage sig_8 = 34
+coverage sig_9 = 182
+cases=117504 mismatches=0

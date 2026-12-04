@@ -10,7 +10,7 @@
 #
 # What is timed. Tuned (full-precision) on uniform 2^23 input, k=256, the
 # compact / radix-select Collapse path (controls_cell phases ... par). That is
-# the path the library uses above one thread, and the path Table tab:collsplit
+# the path the library uses above one thread, and the path Table 7
 # in Section 5.4 uses to isolate the threading gain. The stock linked-list
 # path is also run at 1 thread, as the table's first row, and must return the
 # same result hash. The driver is the pack's existing controls_cell; this
@@ -99,7 +99,7 @@ write_env "$OUT/env.txt"
 
 # --- estimated runtime, printed before the build --------------------------------
 # Mac post-sort times for Tuned compact path, uniform 2^23, from the paper's
-# collapse step (results/mac_out/collapse/cells.log, median of 3). Missing
+# collapse step (results/mac_run_20261202/final/collapse/cells.log, median of 3). Missing
 # counts are filled from neighbours. Each script repeat is one warmup call
 # plus one timed call, so wall time is about 2 * post_s * REPS per count.
 estimate_mac_s() {
@@ -318,7 +318,7 @@ for rec in lines:
                   rec["post_med_ms"], rec["post_min_ms"], rec["result_hash"]))
 out.append("")
 if stock1 and par1:
-    out.append("Stock vs compact at 1 thread (Table tab:collsplit first two rows):")
+    out.append("Stock vs compact at 1 thread (Table 7, first two rows):")
     out.append("  stock linked-list median Collapse %s ms; compact median %s ms."
                % (stock1["collapse_med_ms"], par1["collapse_med_ms"]))
 out.append("")

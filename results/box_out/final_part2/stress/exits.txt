@@ -1,0 +1,9 @@
+stress_sig5 exit=0 wall=262s
+stress_cluster exit=0 wall=210s
+stress_collapse exit=0 wall=40s
+stress_refine exit=0 wall=8s
+test_pool_ex exit=0 wall=0s
+test_prof_isolation exit=0 wall=1s
+test_weighted_guard exit=0 wall=0s
+check_flip exit=0 wall=21s
+check_compact exit=0 wall=112s

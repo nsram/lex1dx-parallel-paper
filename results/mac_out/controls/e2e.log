@@ -1,8 +1,0 @@
-m=sig5 t=1 s=std E2E n=8388608 method=sig5 k=256 threads=1 sort=std reps=3 e2e_s=0.644841 sort_phase_s=0.567376 result_hash=12f19aa236074092 status=ok
-m=sig5 t=1 s=boost E2E n=8388608 method=sig5 k=256 threads=1 sort=boost reps=3 e2e_s=0.251398 sort_phase_s=0.174599 result_hash=12f19aa236074092 status=ok
-m=sig5 t=8 s=std E2E n=8388608 method=sig5 k=256 threads=8 sort=std reps=3 e2e_s=0.608826 sort_phase_s=0.567994 result_hash=12f19aa236074092 status=ok
-m=sig5 t=8 s=boost E2E n=8388608 method=sig5 k=256 threads=8 sort=boost reps=3 e2e_s=0.093164 sort_phase_s=0.053366 result_hash=12f19aa236074092 status=ok
-m=tuned t=1 s=std E2E n=8388608 method=tuned k=256 threads=1 sort=std reps=3 e2e_s=0.919552 sort_phase_s=0.567191 result_hash=4b5098c9dbb0892e status=ok
-m=tuned t=1 s=boost E2E n=8388608 method=tuned k=256 threads=1 sort=boost reps=3 e2e_s=0.526668 sort_phase_s=0.174459 result_hash=4b5098c9dbb0892e status=ok
-m=tuned t=8 s=std E2E n=8388608 method=tuned k=256 threads=8 sort=std reps=3 e2e_s=0.689331 sort_phase_s=0.567965 result_hash=4b5098c9dbb0892e status=ok
-m=tuned t=8 s=boost E2E n=8388608 method=tuned k=256 threads=8 sort=boost reps=3 e2e_s=0.171938 sort_phase_s=0.052887 result_hash=4b5098c9dbb0892e status=ok

@@ -1,0 +1,10 @@
+stock flags="-O3 -DNDEBUG -ffp-contract=off" fma_insns_in_lib=0 fma_old_regex=0
+fastmath flags="-O3 -DNDEBUG -march=native -ffast-math" fma_insns_in_lib=0 fma_old_regex=0
+nopragma_fastmath flags="-O3 -DNDEBUG -march=native -ffast-math" fma_insns_in_lib=256 fma_old_regex=256
+  field_breakdown_vs_box bounds_hash=0 centers_hash=0 upper_hash=0 sse_bits=0 D=0 Dprime=0 refine_sweeps=0 refine_moves=0
+stock identity_exit=0 cells=96 box_mismatch=0 serial_mismatch=0
+  field_breakdown_vs_box bounds_hash=2 centers_hash=96 upper_hash=2 sse_bits=79 D=0 Dprime=6 refine_sweeps=0 refine_moves=4
+fastmath identity_exit=1 cells=96 box_mismatch=96 serial_mismatch=39
+  field_breakdown_vs_box bounds_hash=2 centers_hash=96 upper_hash=2 sse_bits=84 D=0 Dprime=6 refine_sweeps=0 refine_moves=4
+nopragma_fastmath identity_exit=1 cells=96 box_mismatch=96 serial_mismatch=41
+script_failures=0

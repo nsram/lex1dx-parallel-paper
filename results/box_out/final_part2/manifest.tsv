@@ -1,0 +1,9 @@
+step	status	start	end	command	outputs
+identity	ok	2026-12-02T17:58:10-0500	2026-12-02T17:58:27-0500	bash run/hash_synth.sh; bash run/identity_shipped.sh	out/identity_shipped out/hashes out/identity_run.log out/hash_run.log out/synth_local.sha256
+ctest	ok	2026-12-02T17:58:27-0500	2026-12-02T17:58:38-0500	bash run/ctest.sh	out/ctest
+sanitizers	ok	2026-12-02T17:58:38-0500	2026-12-02T18:03:52-0500	bash run/sanitizers.sh	out/sanitizers
+guard_pool	ok	2026-12-02T18:03:52-0500	2026-12-02T18:03:57-0500	bash run/guard_pool.sh	out/guard_pool
+vs_serial	ok	2026-12-02T18:03:57-0500	2026-12-02T18:04:44-0500	bash run/vs_serial.sh	out/vs_serial
+fma	ok	2026-12-02T18:04:44-0500	2026-12-02T18:05:45-0500	bash run/fma.sh	out/fma out/fma_run.log
+stress	ok	2026-12-02T18:08:47-0500	2026-12-02T18:19:48-0500	bash run/stress.sh	out/stress
+e2e	ok	2026-12-02T18:19:48-0500	2026-12-02T18:22:05-0500	bash run/e2e.sh --small --large	out/e2e

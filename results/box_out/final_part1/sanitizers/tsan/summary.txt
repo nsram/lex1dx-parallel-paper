@@ -1,0 +1,10 @@
+test_edge_t8 exit=0 wall=1s sanitizer_reports=0
+test_quality_t8 exit=0 wall=1s sanitizer_reports=0
+test_agree_t8 exit=0 wall=1s sanitizer_reports=0
+test_review_t8 exit=0 wall=1s sanitizer_reports=0
+test_pool_ex exit=0 wall=0s sanitizer_reports=0
+test_prof_isolation exit=0 wall=17s sanitizer_reports=0
+test_weighted_guard exit=0 wall=1s sanitizer_reports=0
+test_pool_ctor_fail exit=0 wall=0s sanitizer_reports=0
+stress_refine exit=0 wall=56s sanitizer_reports=0
+DONE

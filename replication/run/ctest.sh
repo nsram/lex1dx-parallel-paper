@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The library's own CMake test suite (Table 3, unit tests). On macOS test_pool_ctor_fail is not built (it needs dlsym(RTLD_NEXT)).
+# The library's own CMake test suite (Table 2, unit tests). On macOS test_pool_ctor_fail is not built (it needs dlsym(RTLD_NEXT)).
 # Output: out/ctest/ (configure, build and ctest logs).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

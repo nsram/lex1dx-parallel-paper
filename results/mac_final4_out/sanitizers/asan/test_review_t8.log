@@ -1,6 +1,0 @@
-  + finding 1: DP optimum on [1,10,11,1e9] k=3 is preserved; affine rescalings
-    atom/DP cuts=[0,2,3] atoms.sse=0 (public sse=0.5)
-  + finding 2: reported means and SSE match a raw-value oracle
-  + finding 3: Sig5 zero-quantum grouping advances and uses exact equality
-  + finding 5: assign(NaN) is rejected; finite queries are unchanged; default_M
-80 checks, 0 failures

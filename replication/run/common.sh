@@ -3,7 +3,8 @@
 # shellcheck disable=SC2034
 PKG="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PKG"
-LEX_COMMIT=5ce6ecc084588ed271a5cda3ff0a41bea5882019   # lex1dx v0.1.5; lex1dx/ here is that release plus the parallel changes in patches/
+LEX_COMMIT=5ce6ecc084588ed271a5cda3ff0a41bea5882019   # lex1dx v0.1.5; patches/ turns that release into the library in lex1dx/
+LIB_COMMIT=b5ae34f944d92e06e4cff32bd6863882d8292b2e   # the library in lex1dx/ (dev-0.2.0-on-0.1.7)
 PATCH_FILE="$PKG/patches/lex1dx_0.2.0_vs_0.1.5.patch"
 export OMP_NUM_THREADS=1
 export OMP_DYNAMIC=FALSE
@@ -67,11 +68,12 @@ write_env() {
   mkdir -p "$(dirname "$dest")"
   {
     echo "pack=$(basename "$PKG")"
-    echo "library=lex1dx 0.2.0 development (parallel library rebased onto 0.1.5, commit $LEX_COMMIT); lex1dx/ is the library as built"
+    echo "library=lex1dx dev-0.2.0-on-0.1.7, commit $LIB_COMMIT; lex1dx/ is the library as built (v0.1.5 commit $LEX_COMMIT plus patches/)"
     echo "lex1dx_cpp_sha256=$(sha256_of "$PKG/lex1dx/cpp/src/lex1dx.cpp")"
     echo "par_hpp_sha256=$(sha256_of "$PKG/lex1dx/cpp/src/par.hpp")"
     echo "has_weighted_guard=$(grep -c check_weighted_range "$PKG/lex1dx/cpp/src/lex1dx.cpp")"
-    echo "lex1dx_commit=$LEX_COMMIT"
+    echo "lex1dx_commit=$LIB_COMMIT"
+    echo "lex1dx_base_commit=$LEX_COMMIT"
     echo "patch_file=patches/lex1dx_0.2.0_vs_0.1.5.patch"
     echo "patch_sha256=$PATCH_SHA"
     echo "date=$(date)"

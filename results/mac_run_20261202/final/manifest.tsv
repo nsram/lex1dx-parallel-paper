@@ -1,0 +1,17 @@
+step	status	start	end	command	outputs
+identity	ok	2026-12-02T12:25:17-0500	2026-12-02T12:25:30-0500	bash run/hash_synth.sh; bash run/identity_shipped.sh	out/identity_shipped out/hashes out/identity_run.log out/hash_run.log out/synth_local.sha256
+sweep	ok	2026-12-02T12:25:30-0500	2026-12-02T12:42:52-0500	python3 run/scaling_run.py --serial	out/scaling
+bigthr	ok	2026-12-02T12:42:52-0500	2026-12-02T12:43:15-0500	python3 run/scaling_run.py --big-threads	out/scaling
+real	ok	2026-12-02T12:43:15-0500	2026-12-02T12:43:40-0500	do_real in run/final.sh	out/real
+e2e	ok	2026-12-02T12:43:40-0500	2026-12-02T12:45:10-0500	bash run/e2e.sh --small --large	out/e2e
+timer	ok	2026-12-02T12:45:10-0500	2026-12-02T12:45:10-0500	do_timer in run/final.sh	out/timer
+bwtax	ok	2026-12-02T12:45:10-0500	2026-12-02T12:45:34-0500	do_bwtax in run/final.sh	out/bwtax
+controls	ok	2026-12-02T12:45:34-0500	2026-12-02T12:46:55-0500	do_controls in run/final.sh	out/controls
+collapse	ok	2026-12-02T12:46:55-0500	2026-12-02T12:47:06-0500	do_collapse in run/final.sh	out/collapse
+spread	ok	2026-12-02T12:47:06-0500	2026-12-02T12:50:32-0500	do_spread in run/final.sh	out/spread
+fma	ok	2026-12-02T12:50:32-0500	2026-12-02T12:51:05-0500	bash run/fma.sh	out/fma out/fma_run.log
+stress	ok	2026-12-02T12:51:05-0500	2026-12-02T12:59:20-0500	bash run/stress.sh	out/stress
+ctest	ok	2026-12-02T12:59:20-0500	2026-12-02T12:59:26-0500	bash run/ctest.sh	out/ctest
+sanitizers	ok	2026-12-02T12:59:26-0500	2026-12-02T13:02:24-0500	bash run/sanitizers.sh	out/sanitizers
+guard_pool	ok	2026-12-02T13:02:24-0500	2026-12-02T13:02:26-0500	bash run/guard_pool.sh	out/guard_pool
+vs_serial	ok	2026-12-02T13:02:26-0500	2026-12-02T13:03:02-0500	bash run/vs_serial.sh	out/vs_serial

@@ -1,0 +1,17 @@
+-- lex1dx: Boost.Sort found (replication/vendor/boost_sort); parallel sort enabled
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: replication/build
+[  4%] Built target f32_to_f64
+[  8%] Built target txt_to_f64
+[ 12%] Built target fp_env
+[ 33%] Built target lex1dx
+[ 37%] Built target timer_check
+[ 41%] Built target e2e_cell
+[ 50%] Built target scale_cell
+[ 70%] Built target lex1dx_relaxed
+[ 79%] Built target controls_cell
+[ 83%] Built target timing_cell
+[ 87%] Built target bw_tax_cell
+[ 95%] Built target controls_relaxed
+[100%] Built target timing_relaxed

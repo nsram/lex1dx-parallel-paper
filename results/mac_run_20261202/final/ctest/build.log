@@ -1,0 +1,38 @@
+[ 14%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/collapse.cpp.o
+[ 14%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/refine.cpp.o
+[ 14%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/atoms.cpp.o
+[ 14%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/exact.cpp.o
+[ 17%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/sort.cpp.o
+[ 21%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/lex.cpp.o
+[ 25%] Building CXX object CMakeFiles/lex1dx.dir/cpp/src/lex1dx.cpp.o
+[ 28%] Building CXX object CMakeFiles/lex1dx.dir/third_party/kmeans1d/interval_sum.cpp.o
+[ 32%] Building CXX object CMakeFiles/lex1dx.dir/third_party/kmeans1d/kmeans_wilber.cpp.o
+[ 35%] Linking CXX static library liblex1dx.a
+[ 35%] Built target lex1dx
+[ 50%] Building CXX object CMakeFiles/test_edge.dir/cpp/tests/test_edge.cpp.o
+[ 50%] Building CXX object CMakeFiles/test_quality.dir/cpp/tests/test_quality.cpp.o
+[ 50%] Building CXX object CMakeFiles/test_agree.dir/cpp/tests/test_agree.cpp.o
+[ 50%] Building CXX object CMakeFiles/lex1dx_dump.dir/cpp/tools/lex1dx_dump.cpp.o
+[ 53%] Linking CXX executable lex1dx_dump
+[ 53%] Built target lex1dx_dump
+[ 57%] Building CXX object CMakeFiles/test_review.dir/cpp/tests/test_review.cpp.o
+[ 60%] Linking CXX executable test_agree
+[ 64%] Linking CXX executable test_quality
+[ 64%] Built target test_agree
+[ 67%] Building CXX object CMakeFiles/test_pool_ex.dir/cpp/tests/test_pool_ex.cpp.o
+[ 67%] Built target test_quality
+[ 71%] Building CXX object CMakeFiles/test_prof_isolation.dir/cpp/tests/test_prof_isolation.cpp.o
+[ 75%] Linking CXX executable test_edge
+[ 75%] Built target test_edge
+[ 78%] Building CXX object CMakeFiles/test_weighted_guard.dir/cpp/tests/test_weighted_guard.cpp.o
+[ 82%] Linking CXX executable test_review
+[ 85%] Linking CXX executable test_prof_isolation
+[ 89%] Linking CXX executable test_pool_ex
+[ 89%] Built target test_review
+[ 89%] Built target test_prof_isolation
+[ 92%] Building CXX object CMakeFiles/test_guarded.dir/cpp/tests/test_guarded.cpp.o
+[ 96%] Linking CXX executable test_weighted_guard
+[ 96%] Built target test_pool_ex
+[ 96%] Built target test_weighted_guard
+[100%] Linking CXX executable test_guarded
+[100%] Built target test_guarded

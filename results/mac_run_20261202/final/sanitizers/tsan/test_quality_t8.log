@@ -1,0 +1,9 @@
+  + REE vs exact is under 0.01% on small data (tuned and sig5, k in {4,8,16})
+  + default M is max(4096, 32k)
+  + sig5 reduces Dprime on a spread-out sample
+  + coarse DP ignores a group's internal SSE consistently (sig5, M=4)
+  + sig5 fallback raises precision so k=4 splits 1.000012 from 1.000017
+  + sig5 group Refine on a dense interval produces k bins
+counterexample k=2 a=1000  sig5 sse=1.2500000000163781e-08 ree=3.838118e-14  sig5exact sse=1.2500000000163301e-08 ree=0  exact sse=1.2500000000163301e-08  sig5 bounds=0,1,2001  exact bounds=0,1,2001
+  + fixed-k counterexample: one 0 plus two tight clusters, k=2 (D' already = k)
+43 checks, 0 failures

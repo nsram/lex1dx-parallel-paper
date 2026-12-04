@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Tables 5, 8 and 9, Figure 1 and the sweep, stress and proof numbers of the paper from one replication run (an out/ folder).
+"""Rebuild tab_threads_phase, tab_ree, tab_memory and fig_phase_breakdown, and the sweep, stress and proof numbers, from one replication run (an out/ folder).
+The files are named by content, not by paper table number (in the 2 December 2026 draft: Tables 5, 9 and 10 and Figure 1).
 usage: bash scripts/figs_tables.sh [OUT_FOLDER]   (sets PACK18_OUT, PACK18_LABEL, PAPER_OUT)
 Writes numbers.csv (fresh), tables/tab_threads_phase.tex, tab_ree.tex, tab_memory.tex, figs/fig_phase_breakdown.pdf.
-Real inputs (audio, GPT-2) are used when the run has them; otherwise the second panel of Table 5 and Fig. 1 is lognormal 2^23."""
+Real inputs (audio, GPT-2) are used when the run has them; otherwise the second panel of the thread-sweep table and of Figure 1 is lognormal 2^23."""
 import os, re, sys, csv
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pandas as pd
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 from lexdata import load, HASH
 PO = os.environ['PACK18_OUT']; V = PO   # the run's out/ folder
-RUN = os.environ.get('PACK18_LABEL', 'results/mac_out').rstrip('/')
+RUN = os.environ.get('PACK18_LABEL', 'results/mac_run_20261202/final').rstrip('/')
 OUT = os.environ['PAPER_OUT']                                  # writes OUT/numbers.csv, OUT/tables/, OUT/figs/
 os.makedirs(OUT + '/tables', exist_ok=True); os.makedirs(OUT + '/figs', exist_ok=True)
 SRC = f'{RUN}/scaling/runs.csv'
@@ -85,7 +86,7 @@ for bi, ds in enumerate(['uniform_n8388608', SECOND]):
     for m in ('tuned', 'sig5'):
         ref1 = get1(ds, m, '1').post_s
         for thr in ['1', '2', '4', '8', 'max']:
-            rows.append(phase_row(get1(ds, m, thr), '16' if thr == 'max' else thr, 'Tuned' if m == 'tuned' else 'Sig5', ref1))
+            rows.append(phase_row(get1(ds, m, thr), '16' if thr == 'max' else thr, 'Full' if m == 'tuned' else 'Sig5', ref1))
     if bi == 0: rows.append(r'\midrule')
 rows += [r'\bottomrule', r'\end{tabular}']
 open(f'{OUT}/tables/tab_threads_phase.tex', 'w').write('\n'.join(rows) + '\n')
@@ -107,7 +108,7 @@ reg('collUniT8Ms', 1000*u8t.collapse_s, '{:.1f}', S4 + ' Tuned Collapse'); reg('
 reg('collSecT8Ms', 1000*s8t.collapse_s, '{:.1f}', S4 + f' Tuned Collapse, {SECOND}'); reg('collSecT16Ms', 1000*s16t.collapse_s, '{:.1f}', 'same')
 reg('uniSortMs', 1000*SORT['uniform_n8388608'], '{:.0f}', SRC + ' sort row')
 reg('uniWilberS', WIL.post_s[('uniform_n8388608', 256)], '{:.1f}', SRC + ' Wilber uniform 2^23 k=256 post_s (median of 3)')
-vals = [float(x) for l in rows if re.match(r'^(Tuned|Sig5) &', l) for x in l.split('&')[2:8]]
+vals = [float(x) for l in rows if re.match(r'^(Full|Sig5) &', l) for x in l.split('&')[2:8]]
 reg('shortestPhaseMs', min(vals), '{:.1f}', 'tables/tab_threads_phase.tex (min over phase columns)')
 # thread-sweep speedups over the large inputs
 for nm, m in [('Tuned', 'tuned'), ('Sig', 'sig5')]:
@@ -125,7 +126,7 @@ for nm, m in [('Tuned', 'tuned'), ('Sig', 'sig5')]:
 
 # ---- REE table (all inputs of the serial sweep)
 sd = D[D.method.isin(['tuned', 'sig5']) & (D.status == 'ok') & (D.threads == '1')].copy(); sd['ree'] = pd.to_numeric(sd.ree_pct, errors='coerce')
-rows = [r'\begin{tabular}{@{}lrrrr@{}}', r'\toprule', r'Input & Cells & Tuned max REE (\%) & Sig5 max REE (\%) & Sig5 median REE (\%) \\', r'\midrule']
+rows = [r'\begin{tabular}{@{}lrrrr@{}}', r'\toprule', r'Input & Cells & Full max REE (\%) & Sig5 max REE (\%) & Sig5 median REE (\%) \\', r'\midrule']
 for nm, pre in [('Uniform', 'uniform'), ('Normal', 'normal'), ('Lognormal', 'lognormal'), ('Audio', 'audio'), ('GPT-2 h17', 'h17_c_attn'), ('GPT-2 h35', 'h35_c_proj')]:
     x = sd[sd.dataset.str.startswith(pre)]
     if not len(x): continue
@@ -140,7 +141,7 @@ s256 = S_[S_.dataset.isin(BIG) & (S_.k == 256)]
 reg('reeBigSigKTwoMax', s256.ree.max(), '{:.4f}', SRC + ' Sig5 k=256 on the large inputs'); reg('reeBigSigKTwoCells', len(s256), '{}', 'same')
 
 # ---- memory table (large inputs, k=256)
-rows = [r'\begin{tabular}{@{}lrrrrr@{}}', r'\toprule', r'Input ($k=256$) & Wilber & Tuned, 1 thr & Tuned, 8 thr & Sig5, 1 thr & Sig5, 8 thr \\', r'\midrule']
+rows = [r'\begin{tabular}{@{}lrrrrr@{}}', r'\toprule', r'Input ($k=256$) & Wilber & Full, 1 thr & Full, 8 thr & Sig5, 1 thr & Sig5, 8 thr \\', r'\midrule']
 mem = {c: [] for c in ['w', 't1', 't8', 's1', 's8']}
 for ds in BIG:
     v = [WIL.peak_rss_mb[(ds, 256)], get1(ds, 'tuned', '1').peak_rss_mb, get1(ds, 'tuned', '8').peak_rss_mb, get1(ds, 'sig5', '1').peak_rss_mb, get1(ds, 'sig5', '8').peak_rss_mb]

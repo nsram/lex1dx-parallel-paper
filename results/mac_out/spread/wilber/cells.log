@@ -1,6 +1,0 @@
-s=1 t=1 s=std WILBER n=8388608 k=256 threads=1 sort=std reps=1 total_s=11.588492 sort_s=0.566165 dp_s=11.022326 path_hash=63bd6ae80e83b301 cost_bits=40254dff8f879701 status=ok
-s=1 t=8 s=boost WILBER n=8388608 k=256 threads=8 sort=boost reps=1 total_s=11.121399 sort_s=0.054203 dp_s=11.067197 path_hash=63bd6ae80e83b301 cost_bits=40254dff8f879701 status=ok
-s=2 t=8 s=boost WILBER n=8388608 k=256 threads=8 sort=boost reps=1 total_s=11.077368 sort_s=0.055203 dp_s=11.022165 path_hash=63bd6ae80e83b301 cost_bits=40254dff8f879701 status=ok
-s=2 t=1 s=std WILBER n=8388608 k=256 threads=1 sort=std reps=1 total_s=11.608947 sort_s=0.566675 dp_s=11.042272 path_hash=63bd6ae80e83b301 cost_bits=40254dff8f879701 status=ok
-s=3 t=1 s=std WILBER n=8388608 k=256 threads=1 sort=std reps=1 total_s=11.558388 sort_s=0.566978 dp_s=10.991410 path_hash=63bd6ae80e83b301 cost_bits=40254dff8f879701 status=ok
-s=3 t=8 s=boost WILBER n=8388608 k=256 threads=8 sort=boost reps=1 total_s=11.077775 sort_s=0.054449 dp_s=11.023326 path_hash=63bd6ae80e83b301 cost_bits=40254dff8f879701 status=ok

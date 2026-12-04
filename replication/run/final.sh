@@ -20,7 +20,7 @@
 #   spread  six synthetic inputs (2^22, 2^23; uniform, normal, lognormal), Sig5 and Tuned at 1, 8 (and 16) threads, 3 sessions x REPS calls:
 #           headline speedup range, Collapse split, stock-vs-relaxed fit at 8 and 16 threads, guard loops, Wilber DP
 #   fma     FP-contraction check with this machine's compiler (instruction counts, bit identity)
-#   stress  stress set, targeted tests, proof models (Table 3)
+#   stress  stress set, targeted tests, proof models (Table 2)
 #   ctest   the library's CMake test suite (run/ctest.sh)
 #   sanitizers  ASan+UBSan and TSan runs of the tests and two stress programs (run/sanitizers.sh)
 #   guard_pool  pool floating-point mode, inputs near DBL_MAX and the weighted guard against the recorded outputs (run/guard_pool.sh)

@@ -44,7 +44,7 @@ int main() {
     const Counts refA = one(A, ka, nullptr), refB = one(B, kb, nullptr);
     if (refA == refB) { std::printf("test setup: reference counters of the two inputs coincide\n"); return 2; }
     const int R = 25;
-    std::atomic<int> badA{0}, badB{0}, nonnullMain{0}, ready{0};
+    std::atomic<int> go{0}, badA{0}, badB{0}, nonnullMain{0}, ready{0};
     auto worker = [&](const std::vector<double>& x, int k, const Counts& ref, std::atomic<int>& bad) {
         ready.fetch_add(1); while (ready.load() < 3) std::this_thread::yield();
         for (int r = 0; r < R; ++r) { lex::par::Prof pf{}; Counts got = one(x, k, &pf); if (!(got == ref)) bad.fetch_add(1); }

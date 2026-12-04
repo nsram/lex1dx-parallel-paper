@@ -1,7 +1,7 @@
 diff -ruN W_pristine/CHANGELOG.md W/CHANGELOG.md
---- W_pristine/CHANGELOG.md	2026-11-29 14:18:39.562890464 -0500
-+++ W/CHANGELOG.md	2026-11-29 00:11:18.000000000 -0500
-@@ -2,6 +2,19 @@
+--- W_pristine/CHANGELOG.md	2026-12-02 09:42:11.000000000 -0500
++++ W/CHANGELOG.md	2026-12-02 09:42:11.000000000 -0500
+@@ -2,6 +2,45 @@
  
  Dates are the GitHub tag dates, in America/New_York.
  
@@ -17,13 +17,39 @@ diff -ruN W_pristine/CHANGELOG.md W/CHANGELOG.md
 +- The pool constructor releases its workers if starting a worker fails, and profiling state is thread-local, so concurrent `cluster()` calls do not mix counters.
 +- `cluster()` throws `std::overflow_error` when the range of the data (or, for weighted input, the total weight times the largest magnitude or squared range) is too large for binary64 sums, instead of returning infinite or NaN sums. The check is skipped when all values are equal or `k == 1`.
 +- New tests: `test_pool_ex`, `test_prof_isolation`, `test_weighted_guard`, `test_pool_ctor_fail` (Linux only) run under ctest; the long serial-versus-parallel programs in `cpp/stress` are built with `-DLEX1DX_BUILD_STRESS=ON`, and `cpp/stress/run_sanitizers.sh` runs the tests under ASan+UBSan or TSan.
++- This branch also contains the 0.1.6 and 0.1.7 serial changes (merged from main at v0.1.7; entries below). Version strings in the packages stay at 0.1.5 until the 0.2.0 release step. The 0.1.5 identity statement above was measured before this merge. The guards of 0.1.7 run after the parallel steps on the reduced groups and on serially computed weight statistics, and the parallel code was not changed for them.
++- `cluster()` still throws `std::overflow_error` when the data range (or range times total weight) overflows binary64 sums. This runs before the 0.1.7 guards, so a 0.1.7 stress input of that kind (`[0, 1, 4]` with weights `[1e308, 1, 1]`, k = 2) throws here instead of returning the 0.1.6 cut. `test_guarded` pin 12 expects the throw.
++
++## 0.1.7 — Guarded numerical edge cases
++
++Serial release based on 0.1.6 (`3b0b7df`). No parallel code.
++
++- Two guards are checked on every fit. The value guard reads the raw endpoints of the first two and last two Collapse groups (six loads, no data pass). It fires when an endpoint gap exceeds 2^26 times the span of the rest, or, with at least four groups, the interior span. The weight guard fires on a zero weight, or on positive weights spanning a factor of at least 1e6. When neither fires, the 0.1.6 path runs unchanged.
++- `Result.guarded` (a guard fired) and `Result.candidate` (0 = usual fit, 1 = local-origin DP, 2 = Collapse to k then Refine) are new in C++, Python, R, and Scala. `solver_used` keeps its 0.1.6 meaning.
++- Value guard at full precision (`sig = 0`): the 0.1.6 result is Candidate 0. Candidate 1 is a new local-origin DP (a segment tree of Chan merges with normalized weights, O(k d log d)). Candidate 2, outside `mode = "exact"`, is Collapse to k followed by Refine. An extra candidate replaces the incumbent (Candidate 0, or Candidate 1 if it has already won) only if its two-pass raw SSE is finite and lower by more than a relative 1e-12. Candidate 1 is skipped, not thrown, if its table would exceed 2 GiB or if a positive weight divided by the largest weight scales to zero or a subnormal value.
++- Weight guard: the solver path is unchanged. Reported means and SSE use positive weights only, with a two-pass residual about a positive-weight origin; a positive weight that scales to zero or a subnormal value still adds its term, computed unscaled. When only the weight guard fires, cuts are unchanged.
++- In `mode = "exact"`, `[0, 1, 4, 1e10]` (k = 3), the six-point `[0, A, A+1, A+4, A+4.5, A+9]` at A = 1e10 (k = 4), `[0] + 1e12 + [4, 15, 16, 22, 23, 36]` (k = 3), and weighted `[0, 1, 3, 1e14]` (k = 3, Wilber) now return the optimum. The reported SSE of `[0, 5e7, 5e7+1]` with weights `[0, 1, 1]` (k = 1) is now 0.5, not 0.
++- New stress pins in C++ (`cpp/tests/test_guarded.cpp`), Python, R, and Scala. Expected cuts and SSE come from exact rational enumeration. Regressions pinned with scaled weights (k = 3): `[-1e10, 7, 15, 18]`, weights `[1, 1e160, 1e-200, 1]`, exact ckmeans keeps `0, 1, 2, 4` and reports 9e-200 (0.1.6: 0); `[-1e14, 12, 15, 16, 19]`, weights `[2, 1, 3, 3, 1]` (a tie at SSE 12), full precision keeps the 0.1.6 cut `0, 1, 4, 5`, also with the weight on 12 one ulp below 1; `[-1e10, 7, 15, 22]`, weights `[1, 1e100, 7e-224, 1]` (7e-224 / 1e100 is subnormal), full precision and exact ckmeans keep `0, 1, 2, 4` and report 3.43e-222 (0.1.6: 0), with the bin SSEs 4.48e-222 for `[7, 15]` and 3.43e-222 for `[15, 22]` pinned. Tiny SSE checks are relative only.
++- Not covered: interior gaps in `mode = "exact"`, binary64 square overflow (`[0, 1e154, 4e154]`), a second candidate under grouped precision, and a solver change on the weight guard alone. See the README section "Numerical edge cases".
++
++## 0.1.6 — Performance update
++
++This performance update is based on tag v0.1.5, commit `5ce6ecc`.
++
++- C++ and Scala compute each active bin's weight and mean once per batch Collapse pass and reuse them for adjacent merge costs. The finishing heap sizes its keys and entries to the number of active edges.
++- Batch Collapse uses exponent buckets to select the same 75th-percentile rank among finite, nonnegative costs. Other costs use the previous selection method. Scala also reuses primitive scratch arrays across passes.
++- C++ transfers ownership of the sorted values and weights to the atoms on ungrouped fits. Scala shares read-only atom boundaries and copies them only before refinement needs to write to them.
++- C++ and Scala use the first and last sorted values to scale final bin summaries. Both retain the existing summation order.
++- Significant-digit grouping does less work per value. C++ omits unused moment arrays on fits and computes the same inward bound with a binary64 shortcut. Scala reuses the decimal quantum within each decade and skips repeated key calculations for duplicate values.
++- Collapse targets, merge order, and precision settings use the 0.1.5 policy. In 12 Linux verification cases, both implementations matched all 1,075 interior cuts, with bit-for-bit agreement on bin centers and SSE.
++- Documentation and package metadata describe 0.01% relative excess SSE as an empirical target. The solver documentation notes the effect of floating-point cancellation on wide-range inputs and highly unequal weights.
 +
  ## 0.1.5 — 2026-11-28
  
  Serial bug-fix release. No parallel code.
 diff -ruN W_pristine/CMakeLists.txt W/CMakeLists.txt
---- W_pristine/CMakeLists.txt	2026-11-29 14:18:39.562890464 -0500
-+++ W/CMakeLists.txt	2026-11-29 14:05:30.000000000 -0500
+--- W_pristine/CMakeLists.txt	2026-12-02 09:42:11.000000000 -0500
++++ W/CMakeLists.txt	2026-12-02 09:42:11.000000000 -0500
 @@ -10,6 +10,11 @@
  
  include(${CMAKE_CURRENT_LIST_DIR}/cpp/cmake/LexFloatingPoint.cmake)
@@ -55,7 +81,7 @@ diff -ruN W_pristine/CMakeLists.txt W/CMakeLists.txt
  if(LEX1DX_BUILD_TESTS)
    enable_testing()
 -  foreach(t edge quality agree review)
-+  set(LEX1DX_TESTS edge quality agree review pool_ex prof_isolation weighted_guard)
++  set(LEX1DX_TESTS edge quality agree review pool_ex prof_isolation weighted_guard guarded)
 +  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 +    list(APPEND LEX1DX_TESTS pool_ctor_fail) # interposes pthread_create via dlsym(RTLD_NEXT): Linux only
 +  endif()
@@ -85,9 +111,108 @@ diff -ruN W_pristine/CMakeLists.txt W/CMakeLists.txt
 +    add_test(NAME stress_${t} COMMAND stress_${t})
 +  endforeach()
  endif()
+diff -ruN W_pristine/README.md W/README.md
+--- W_pristine/README.md	2026-12-02 09:42:11.000000000 -0500
++++ W/README.md	2026-12-02 09:42:11.000000000 -0500
+@@ -1,6 +1,8 @@
+ # lex1dx
+ 
+-lex1dx is a fast 1-D k-means clustering library: it splits a set of numbers into k contiguous bins with least squared error. Uses include scalar quantization, binning and histogram design.
++lex1dx is a fast 1-D k-means clustering library for scalar quantization, binning and histogram design. It partitions sorted values into k contiguous bins with low within-bin squared error.
++
++The default tuned pipeline has an empirical target of 0.01% relative excess SSE (REE). Measured REE can exceed 0.01% even with the default settings.
+ 
+ It has a C++17 core, Python and R bindings to that core, and a Scala port:
+ 
+@@ -33,17 +35,48 @@
+ 
+ The Collapse target is `M = max(4096, 32k)`.
+ 
+-The dynamic program on those M groups uses one of two exact solvers, chosen with `solver`:
++The dynamic program on those M groups uses one of two solvers, chosen with `solver`:
+ 
+ - `"wilber"` (default) is a weighted wilber-interp DP, derived from Grønlund's kmeans1d (commit `585386d`) with a weighted interval-cost patch. It runs in roughly O(kN) time.
+ - `"ckmeans"` is the original LEX Fisher DP with divide and conquer, roughly O(kN log N). It follows the conventions of Ckmeans.1d.dp but is independent code.
+ 
+-Both are exact and, when Wilber returns, give the same partition up to floating-point ties. On some inputs Wilber's λ search can fail (an empty interval). The cause is collinear SSE*(k), e.g. regular grids or equally spaced values with equal counts, not ties. lex1dx then uses the Fisher / ckmeans solver, which is also exact. If that fallback's back-pointer table would exceed 2 GiB (possible in mode="exact" when D is large), lex1dx does not allocate the table and raises an error suggesting mode="tuned" or a smaller k. `Result.solver_used` is `"wilber"` or `"ckmeans"` and records which DP actually ran (when the DP is skipped, it mirrors the requested solver). Use the default. Use `"ckmeans"` as a cross-check, or when you want the classic Fisher DP. A CI test checks that both give the same partition on athletics20 at k = 5.
++Both dynamic programs are exact in exact arithmetic on the atoms supplied to them. In floating-point arithmetic, wide value ranges or highly unequal weights can affect the selected cuts and reported SSE. On some inputs Wilber's λ search can fail (an empty interval). The cause is collinear SSE*(k), e.g. regular grids or equally spaced values with equal counts, not ties. lex1dx then uses the Fisher / ckmeans solver. If that fallback's back-pointer table would exceed 2 GiB (possible in mode="exact" when D is large), lex1dx does not allocate the table and raises an error suggesting mode="tuned" or a smaller k. `Result.solver_used` is `"wilber"` or `"ckmeans"` and records which DP actually ran (when the DP is skipped, it mirrors the requested solver). Use the default. Use `"ckmeans"` as a cross-check, or when you want the classic Fisher DP. A CI test checks that both give the same partition on athletics20 at k = 5.
+ 
+ Refine is unchanged in role: it locally improves the cuts.
+ 
+ k larger than the number of atoms is clamped to that number.
+ 
++## Numerical edge cases
++
++Since 0.1.7, two guards are checked on every fit. When neither fires, the fit runs the 0.1.6 code path and `Result.guarded` is false.
++
++- **Value guard.** After the M groups exist, lex1dx reads the raw first and last values of the first two and last two groups. That is six loads and a few divisions, with no extra pass over the data. The guard fires when an endpoint gap is more than 2^26 times the span of the remaining groups. With at least four groups, it also fires when the larger endpoint gap is more than 2^26 times the interior span. Under grouped precision (`sig > 0`), group bounds are first mapped to raw elements.
++- **Weight guard.** It fires on weighted input that has a zero weight, or whose largest positive weight is at least 1e6 times the smallest.
++
++`Result.guarded` is true when either guard fired. A true value does not mean the result differs from 0.1.6. `Result.solver_used` still names the 0.1.6 DP (`"wilber"` or `"ckmeans"`). `Result.candidate` tells which result was returned: 0 for the usual fit, 1 for the local-origin DP below, and 2 for Collapse to k followed by Refine.
++
++When the value guard fires at full precision (`sig = 0`) and the DP runs, the usual result is Candidate 0. lex1dx then tries extra candidates:
++
++- Candidate 1 is a Fisher-style DP whose interval costs come from a segment tree of Chan merges. Each node stores its raw left value, normalized weight, mean offset, and squared deviations, so costs never subtract large prefix sums. Weights are divided by the largest weight first. In `mode = "exact"` it is not refined. Otherwise Refine runs after it.
++- Candidate 2 is Collapse to k followed by Refine. It is skipped in `mode = "exact"`.
++
++All candidates are scored by a two-pass raw SSE. An extra candidate is returned only if its SSE is finite and lower by more than a relative 1e-12, so ties and rounding-level differences keep the incumbent: Candidate 0, or Candidate 1 if it has already won, in which case Candidate 2 is compared with Candidate 1. Candidate 1 is skipped, and nothing is thrown, if its back-pointer table would exceed the 2 GiB cap or if a positive weight divided by the largest weight scales to zero or a subnormal value. The 0.1.6 error on a Wilber-to-ckmeans fallback over 2 GiB is unchanged.
++
++When the weight guard fires, the solver path is unchanged. Bin means and the reported SSE use positive weights only: a two-pass residual about a positive-weight origin. A positive weight that scales to zero or a subnormal value when divided by the bin's largest weight still adds its term, computed unscaled. Zero-weight rows stay in their bins, and a bin whose total weight is 0 reports SSE 0. When only the weight guard fires, the cuts are the 0.1.6 cuts.
++
++Examples covered by the tests, with the expected cuts and SSE from exact rational enumeration of all partitions:
++
++- `mode = "exact"`: `[0, 1, 4, 1e10]` with k = 3 now gives SSE 0.5, not 4.5, with either solver. `[0, 1, 4, 1e9]` with k = 3 gives 0.5 with Wilber, not 4.5. `[0, 1e10, 1e10+1, 1e10+4, 1e10+4.5, 1e10+9]` with k = 4 gives 5/8, not 26/3. `[0] + 1e12 + [4, 15, 16, 22, 23, 36]` with k = 3 gives 632/3, not 273.25 (Wilber) or 230 (ckmeans). `[0, 1, 3, 1e14]` with weights `[1e4, 1e-4, 1e-4, 1e4]` and k = 3 gives the cut with SSE about 1e-4 with Wilber, not 2e-4. Full precision already returned these cuts with the default Wilber solver. With `solver = "ckmeans"` at full precision, the 1e12 example now gives 632/3 instead of 230.
++- Weight guard: `[0, 5e7, 5e7+1]` with weights `[0, 1, 1]` and k = 1 reports SSE 0.5, not 0. `[0, 1e8, 1e8+1, 2e8, 2e8+1]` with weights `[0, 1, 1, 1, 1]` and k = 2 reports 1.0, not 0.5. With weights `[1e-24, 1, 1]` on `[0, 5e7, 5e7+1]`, k = 1 reports 0.5000000025, not 0. The cuts did not change.
++- Scaled weights: `[-1e10, 7, 15, 18]` with weights `[1, 1e160, 1e-200, 1]` and k = 3 in `mode = "exact"` with ckmeans keeps the cut `0, 1, 2, 4` and now reports SSE 9e-200, not 0. Exact Wilber and full precision still return the 0.1.6 cut `0, 1, 3, 4`, now reported as 6.4e-199. `[-1e14, 12, 15, 16, 19]` with weights `[2, 1, 3, 3, 1]` and k = 3 has a tie at SSE 12 between `0, 1, 2, 5` and `0, 1, 4, 5`; full precision keeps the 0.1.6 cut `0, 1, 4, 5`, also when the weight on 12 is one ulp below 1 (then `0, 1, 4, 5` is the unique optimum). `[-1e10, 7, 15, 22]` with weights `[1, 1e100, 7e-224, 1]` and k = 3: 7e-224 / 1e100 is the smallest subnormal. The two-pass SSE of the bin `[7, 15]` is 4.48e-222 and of `[15, 22]` is 3.43e-222. Full precision and exact mode with ckmeans keep the 0.1.6 cut `0, 1, 2, 4` and report 3.43e-222 (0.1.6 reported 0). Wilber still returns the 0.1.6 cut `0, 1, 3, 4`, now reported as 4.48e-222.
++
++Not covered in 0.1.7, and still not covered here:
++
++- Interior gaps in `mode = "exact"`, such as `[0, 1, 4, 1e10, 1e10+2]` with k = 3. Exact returns 6.5 (Wilber) or 26/3 (ckmeans). The optimum is 2.5. Detecting this interior-gap case would require an additional trigger, which is outside 0.1.7; default full precision already reaches the optimal 2.5.
++- A second candidate under grouped precision (`sig > 0`). The value guard is still checked and `guarded` is reported, and the weight guard still changes the reported SSE.
++
++On this branch, which keeps the 0.2.0 range checks, an input with k >= 2 whose `n * span^2` or `W * span^2` overflows binary64 throws `std::overflow_error`. The throw is the same at every thread count. Two examples: `[0, 1e154, 4e154]` with k = 2, and `[0, 1, 4]` with weights `[1e308, 1, 1]` and k = 2. (0.1.7 itself reported SSE `inf` for the first, and in exact mode with Wilber returned bounds `0, 1, 3` and SSE 4.5 for the second.)
++
+ ## Build and use (C++)
+ 
+ From the repository root, with CMake 3.21+ and a C++17 compiler:
+@@ -202,7 +235,7 @@
+ - lex1dx v0.1.3: https://doi.org/10.5281/zenodo.24572680
+ - lex1dx-paper v1.0.0 (scripts, data, figures and tables for the paper): https://doi.org/10.5281/zenodo.24544241
+ 
+-lex1dx targets a 0.01% relative-excess-SSE (REE) tolerance, so its defaults and algorithms differ from the earlier exact-quality reference, [lex1d](https://github.com/nsram/lex1d).
++The earlier [lex1d](https://github.com/nsram/lex1d) package uses different defaults and algorithms to prioritize agreement with the exact reference.
+ 
+ ## Attribution
+ 
+diff -ruN W_pristine/cpp/include/lex1dx/lex1dx.hpp W/cpp/include/lex1dx/lex1dx.hpp
+--- W_pristine/cpp/include/lex1dx/lex1dx.hpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/include/lex1dx/lex1dx.hpp	2026-12-02 09:42:11.000000000 -0500
+@@ -1,4 +1,4 @@
+-// lex1dx: fast 1-D k-means with a 0.01% relative-excess-SSE tolerance.
++// lex1dx: fast 1-D k-means with an empirical 0.01% relative excess SSE target for defaults.
+ // Defaults differ from lex1d (the paper-faithful exact-quality reference).
+ #pragma once
+ 
+@@ -58,7 +58,15 @@
+     int moves = 0;                ///< refinement moves applied
+     bool presorted = false;       ///< the input was already in ascending order
+     std::string solver_used;      ///< "wilber" or "ckmeans": the DP that ran, or the requested
+-                                  ///< solver if the DP was skipped (k <= 1 or k >= number of groups)
++                                  ///< solver if the DP was skipped (k <= 1 or k >= number of groups).
++                                  ///< Always the 0.1.6 path's DP, even if a guarded candidate won.
++    bool guarded = false;         ///< a numerical guard fired (value guard: an endpoint group is
++                                  ///< more than 2^26 times the span of the rest away; weight guard:
++                                  ///< a zero weight, or positive weights spanning a factor >= 1e6).
++                                  ///< True does not mean the result differs from the 0.1.6 path.
++    int candidate = 0;            ///< which candidate was returned: 0 = the 0.1.6 path, 1 = the
++                                  ///< guarded local-origin DP, 2 = Collapse to k then Refine.
++                                  ///< Nonzero only if the value guard fired at full precision.
+ 
+     int k() const { return static_cast<int>(sizes.size()); } ///< bins used: min(requested k, atoms)
+     /// Bin index for x: the first bin whose upper value is >= x (the last bin if none).
 diff -ruN W_pristine/cpp/src/atoms.cpp W/cpp/src/atoms.cpp
---- W_pristine/cpp/src/atoms.cpp	2026-11-29 14:18:39.562890464 -0500
-+++ W/cpp/src/atoms.cpp	2026-11-29 00:11:18.000000000 -0500
+--- W_pristine/cpp/src/atoms.cpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/src/atoms.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -4,14 +4,253 @@
  #pragma GCC optimize("-ffp-contract=off")
  #endif
@@ -366,8 +491,8 @@ diff -ruN W_pristine/cpp/src/atoms.cpp W/cpp/src/atoms.cpp
      for (int i = 0; i < n; ++i) { W += elem_weight[i]; S += elem_weight[i] * sorted[i]; }
      const double m = S / W;
 diff -ruN W_pristine/cpp/src/detail.hpp W/cpp/src/detail.hpp
---- W_pristine/cpp/src/detail.hpp	2026-11-29 14:18:39.562890464 -0500
-+++ W/cpp/src/detail.hpp	2026-11-29 00:11:18.000000000 -0500
+--- W_pristine/cpp/src/detail.hpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/src/detail.hpp	2026-12-02 09:42:11.000000000 -0500
 @@ -13,6 +13,7 @@
  struct Atoms {
      std::vector<double> sorted;
@@ -376,12 +501,320 @@ diff -ruN W_pristine/cpp/src/detail.hpp W/cpp/src/detail.hpp
      std::vector<int> atom_id, start;
      std::vector<double> value;
      std::vector<double> prefix_hi, prefix_lo;
+diff -ruN W_pristine/cpp/src/guarded.hpp W/cpp/src/guarded.hpp
+--- W_pristine/cpp/src/guarded.hpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/src/guarded.hpp	2026-12-02 09:42:11.000000000 -0500
+@@ -0,0 +1,302 @@
++// Guarded numerical edge-case path (0.1.7). Not part of the public API.
++//
++// Two O(1)-to-check guards decide whether a fit leaves the 0.1.6 path at all:
++//   value guard:  an endpoint group is separated from the rest by more than 2^26 times the span
++//                 of the rest (raw group endpoints, never centred means);
++//   weight guard: weighted input with a zero weight, or positive weights spanning >= 1e6.
++// When neither fires, lex1dx.cpp runs the 0.1.6 path unchanged and nothing here is called
++// except value_guard_ratio (six loads, at most three divides, no data pass).
++//
++// exact_local: Fisher-style DP whose interval costs come from a segment tree of Chan-merge
++// nodes in local coordinates (origin = raw left value of the interval, offset of the mean from
++// that origin, weighted M2), so costs never subtract large prefix sums. Weights are divided by
++// the largest positive weight first. It is only ever an extra candidate; the caller keeps the
++// 0.1.6 result unless a candidate has a strictly lower stable raw SSE.
++#pragma once
++
++#include "lex1dx/lex1dx.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <limits>
++#include <vector>
++
++namespace lex1dx::guarded {
++
++/// Weight statistics recorded while the input weights are validated.
++struct WeightStats {
++    bool has_zero = false;
++    double min_pos = std::numeric_limits<double>::infinity();
++    double max_pos = 0;
++};
++
++inline bool weight_guard_fires(bool weighted, const WeightStats& s) {
++    // multiply, not divide: no overflow when min_pos is tiny
++    return weighted && (s.has_zero || (s.max_pos > 0 && s.max_pos >= 1e6 * s.min_pos));
++}
++
++/// 2^26: the value guard fires when the endpoint ratio is strictly above this.
++constexpr double kValueGuardRatio = 67108864.0;
++
++/// Endpoint-gap ratio over the m groups with element bounds g (g.size() = m + 1) on raw sorted
++/// values. If elem_start is not null, g indexes grouped atoms and elem_start maps a group
++/// bound to a raw element bound (grouped precision). Returns 0 when m < 3.
++inline double value_guard_ratio(const double* sorted, const std::vector<int>& g, const int* elem_start) {
++    const std::size_t m = g.size() - 1;
++    if (g.size() < 4) return 0.0;
++    auto at = [&](std::size_t j) { return elem_start ? elem_start[g[j]] : g[j]; };
++    const double lo0 = sorted[at(0)];
++    const double hi0 = sorted[at(1) - 1];
++    const double lo1 = sorted[at(1)];
++    const double him2 = sorted[at(m - 1) - 1];
++    const double lom1 = sorted[at(m - 1)];
++    const double him1 = sorted[at(m) - 1];
++
++    const double inf = std::numeric_limits<double>::infinity();
++    const double d_left = him1 - lo1;
++    const double left = (lo1 > hi0) ? (d_left > 0.0 ? (lo1 - hi0) / d_left : inf) : 0.0;
++    const double d_right = him2 - lo0;
++    const double right = (lom1 > him2) ? (d_right > 0.0 ? (lom1 - him2) / d_right : inf) : 0.0;
++
++    double ratio = std::max(left, right);
++    if (m >= 4) {
++        const double interior = him2 - lo1;
++        if (interior > 0.0) {
++            const double both = std::max(lo1 - hi0, lom1 - him2) / interior;
++            ratio = std::max(ratio, both);
++        }
++    }
++    return ratio;
++}
++
++/// An extra candidate (exact_local) runs only if its back-pointer table, the same size as
++/// ckmeans_table_bytes(k, G), fits the 2 GiB cap. Otherwise it is skipped; nothing throws.
++inline bool extra_candidate_fits(int k, int G) {
++    return ckmeans_table_bytes(k, G) <= ckmeans_fallback_cap_bytes;
++}
++
++/// Candidate 1 needs every positive weight divided by the largest weight (group_leaves divides
++/// by w_scale = max_pos) to stay a normal binary64 value, not zero or a subnormal value. The
++/// smallest quotient is min_pos / max_pos, so this O(1) test on the validation statistics is
++/// exact. Unweighted fits always pass.
++inline bool weights_normalize(bool weighted, const WeightStats& s) {
++    return !weighted || std::isnormal(s.min_pos / s.max_pos);
++}
++
++/// Accept rule for a guarded extra candidate: finite, and lower than the current best by more
++/// than a relative 1e-12, so rounding-level differences (and exact ties) keep the incumbent:
++/// Candidate 0, or Candidate 1 if it has already won.
++inline bool strictly_better(double cand, double best) {
++    if (!std::isfinite(cand)) return false;
++    if (!std::isfinite(best)) return true;
++    return cand < best * (1.0 - 1e-12);
++}
++
++inline bool value_guard_fires(const double* sorted, const std::vector<int>& g, const int* elem_start) {
++    return value_guard_ratio(sorted, g, elem_start) > kValueGuardRatio;
++}
++
++/// Interval summary in local coordinates: raw left value `origin`, normalized weight W,
++/// mean offset off = mean - origin, and M2 = sum w (x - mean)^2.
++struct Node {
++    double origin = 0, W = 0, off = 0, M2 = 0;
++};
++
++/// Associative (up to rounding) merge of A (left) and B (right).
++inline Node chan_merge(const Node& A, const Node& B) {
++    if (A.W == 0.0) return B;
++    if (B.W == 0.0) return A;
++    const double shift = B.origin - A.origin;
++    const double delta = (shift + B.off) - A.off;
++    Node o;
++    o.origin = A.origin;
++    o.W = A.W + B.W;
++    double w_eff;
++    if (A.W >= B.W) {
++        const double r = B.W / A.W;
++        const double inv = 1.0 / (1.0 + r);
++        o.off = A.off + (r * inv) * delta;
++        w_eff = B.W * inv;
++    } else {
++        const double r = A.W / B.W;
++        const double inv = 1.0 / (1.0 + r);
++        o.off = (shift + B.off) - (r * inv) * delta;
++        w_eff = A.W * inv;
++    }
++    o.M2 = A.M2 + B.M2 + w_eff * delta * delta;
++    return o;
++}
++
++/// Bottom-up segment tree over leaves; query(l, r) merges leaves l .. r-1 left to right.
++class ChanTree {
++public:
++    explicit ChanTree(const std::vector<Node>& leaves) {
++        n_ = leaves.size();
++        p_ = 1;
++        while (p_ < n_) p_ <<= 1;
++        t_.assign(2 * p_, Node{});
++        for (std::size_t i = 0; i < n_; ++i) t_[p_ + i] = leaves[i];
++        for (std::size_t i = p_ - 1; i >= 1; --i) t_[i] = chan_merge(t_[2 * i], t_[2 * i + 1]);
++    }
++    Node query(std::size_t l, std::size_t r) const {
++        Node L, R;
++        l += p_;
++        r += p_;
++        while (l < r) {
++            if (l & 1) L = chan_merge(L, t_[l++]);
++            if (r & 1) R = chan_merge(t_[--r], R);
++            l >>= 1;
++            r >>= 1;
++        }
++        return chan_merge(L, R);
++    }
++    const Node& leaf(std::size_t i) const { return t_[p_ + i]; }
++
++private:
++    std::size_t n_ = 0, p_ = 1;
++    std::vector<Node> t_;
++};
++
++/// One leaf per group: the group's elements folded left to right. Weights (null = all 1) are
++/// divided by w_scale (> 0); zero weights contribute nothing.
++inline std::vector<Node> group_leaves(const double* x, const double* w, double w_scale,
++                                      const std::vector<int>& groups) {
++    const std::size_t G = groups.size() - 1;
++    std::vector<Node> leaves(G);
++    for (std::size_t j = 0; j < G; ++j) {
++        Node acc;
++        for (int e = groups[j]; e < groups[j + 1]; ++e) {
++            const double we = w ? w[e] / w_scale : 1.0;
++            if (!(we > 0)) continue;
++            Node leaf;
++            leaf.origin = x[e];
++            leaf.W = we;
++            acc = chan_merge(acc, leaf);
++        }
++        leaves[j] = acc;
++    }
++    return leaves;
++}
++
++/// Optimal k-partition of the groups by DP with divide and conquer, costs from the Chan tree.
++/// Per mid: one O(log G) query, then O(1) merges stepping the split left (strict <, right to
++/// left: among exactly equal costs the largest split wins, as in exact()). Returns element
++/// bounds (k + 1 of them). Requires 2 <= k <= G. Back-pointers: (k-1)(G+1) ints, the same
++/// size as ckmeans_table_bytes(k, G); the caller checks that budget.
++inline std::vector<int> exact_local(const double* x, const double* w, double w_scale,
++                                    const std::vector<int>& groups, int k) {
++    const int G = static_cast<int>(groups.size()) - 1;
++    const std::vector<Node> leaves = group_leaves(x, w, w_scale, groups);
++    const ChanTree tree(leaves);
++    std::vector<double> prev(static_cast<std::size_t>(G) + 1, 0.0), cur(prev.size(), 0.0);
++    {
++        Node acc;
++        for (int j = 1; j <= G; ++j) {
++            acc = chan_merge(acc, leaves[static_cast<std::size_t>(j) - 1]);
++            prev[static_cast<std::size_t>(j)] = acc.M2;
++        }
++    }
++    const std::size_t row = static_cast<std::size_t>(G) + 1;
++    std::vector<int> from(k > 1 ? static_cast<std::size_t>(k - 1) * row : 0);
++    auto fill = [&](auto& self, int lo, int hi, int opt_lo, int opt_hi, int* fr) -> void {
++        if (lo > hi) return;
++        const int mid = (lo + hi) >> 1;
++        const int last = std::min(opt_hi, mid - 1);
++        double best = std::numeric_limits<double>::infinity();
++        int arg = last;
++        if (last >= opt_lo) {
++            Node acc = tree.query(static_cast<std::size_t>(last), static_cast<std::size_t>(mid));
++            for (int i = last;; --i) {
++                const double c = prev[static_cast<std::size_t>(i)] + acc.M2;
++                if (c < best) { best = c; arg = i; }
++                if (i == opt_lo) break;
++                acc = chan_merge(tree.leaf(static_cast<std::size_t>(i) - 1), acc);
++            }
++        }
++        cur[static_cast<std::size_t>(mid)] = best;
++        fr[mid] = arg;
++        self(self, lo, mid - 1, opt_lo, arg, fr);
++        self(self, mid + 1, hi, arg, opt_hi, fr);
++    };
++    for (int b = 2; b <= k; ++b) {
++        fill(fill, b, G, b - 1, G - 1, from.data() + static_cast<std::size_t>(b - 2) * row);
++        std::swap(prev, cur);
++    }
++    std::vector<int> bounds(static_cast<std::size_t>(k) + 1, 0);
++    bounds[static_cast<std::size_t>(k)] = groups[static_cast<std::size_t>(G)];
++    int end = G;
++    for (int b = k; b >= 2; --b) {
++        end = from[static_cast<std::size_t>(b - 2) * row + static_cast<std::size_t>(end)];
++        bounds[static_cast<std::size_t>(b) - 1] = groups[static_cast<std::size_t>(end)];
++    }
++    return bounds;
++}
++
++/// Mean and SSE of raw elements lo .. hi-1 over positive-weight points only (w null = all 1).
++/// Origin is the heaviest positive-weight point (first if several), never a zero-weight value.
++/// Two passes: the mean offset, then the residual sum. Values and weights are scaled by the
++/// largest offset and the largest weight so the sums stay finite. A positive weight whose
++/// scaled value w / wscale is zero or a subnormal value does not use the scaled residual sum:
++/// its term is added unscaled as (w * d) * d (that order, so a tiny w with a large d does not
++/// overflow d * d).
++/// A bin of total weight 0 reports mean = sorted[lo] and sse = 0.
++inline void bin_moments_stable(const double* x, const double* w, int lo, int hi,
++                               double& mean, double& sse) {
++    mean = hi > lo ? x[lo] : 0.0;
++    sse = 0;
++    if (hi <= lo) return;
++    double wscale = 0;
++    int heavy = -1;
++    for (int e = lo; e < hi; ++e) {
++        const double we = w ? w[e] : 1.0;
++        if (we > wscale) { wscale = we; heavy = e; }
++    }
++    if (heavy < 0) return;
++    const double origin = x[heavy];
++    double xscale = 0;
++    for (int e = lo; e < hi; ++e) {
++        if (w && !(w[e] > 0)) continue;
++        const double ad = std::abs(x[e] - origin);
++        if (ad > xscale) xscale = ad;
++    }
++    mean = origin;
++    if (!(xscale > 0) || !std::isfinite(xscale)) return;
++    double W = 0, S = 0;
++    for (int e = lo; e < hi; ++e) {
++        const double we = w ? w[e] : 1.0;
++        if (!(we > 0)) continue;
++        const double wt = we / wscale;
++        W += wt;
++        S += wt * ((x[e] - origin) / xscale);
++    }
++    const double tmu = S / W;
++    double Q = 0, sse_direct = 0;
++    for (int e = lo; e < hi; ++e) {
++        const double we = w ? w[e] : 1.0;
++        if (!(we > 0)) continue;
++        const double wt = we / wscale;
++        if (!std::isnormal(wt)) {
++            const double d_raw = (x[e] - origin) - xscale * tmu;
++            sse_direct += (we * d_raw) * d_raw;
++            continue;
++        }
++        const double d = (x[e] - origin) / xscale - tmu;
++        Q += wt * d * d;
++    }
++    mean = origin + xscale * tmu;
++    sse = wscale * xscale * xscale * Q + sse_direct;
++}
++
++/// Total stable raw SSE of bounds b.
++inline double stable_sse(const double* x, const double* w, const std::vector<int>& b) {
++    double total = 0;
++    for (std::size_t i = 0; i + 1 < b.size(); ++i) {
++        double m = 0, s = 0;
++        bin_moments_stable(x, w, b[i], b[i + 1], m, s);
++        total += s;
++    }
++    return total;
++}
++
++} // namespace lex1dx::guarded
 diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
---- W_pristine/cpp/src/lex1dx.cpp	2026-11-29 14:18:39.562890464 -0500
-+++ W/cpp/src/lex1dx.cpp	2026-11-29 00:11:18.000000000 -0500
-@@ -7,7 +7,9 @@
+--- W_pristine/cpp/src/lex1dx.cpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/src/lex1dx.cpp	2026-12-02 09:42:11.000000000 -0500
+@@ -6,8 +6,11 @@
+ #include "lex1dx/lex1dx.hpp"
  
  #include "detail.hpp"
++#include "guarded.hpp"
  #include "siggroup.hpp"
 +#include "siggroup_par.hpp"
  #include "tuned_collapse.hpp"
@@ -389,16 +822,33 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
  #include "kmeans.h"
  
  #include <algorithm>
-@@ -39,7 +41,7 @@
+@@ -16,6 +19,7 @@
+ #include <stdexcept>
+ #include <string>
+ #include <memory>
++#include <new>
+ #include <utility>
+ 
+ namespace lex1dx {
+@@ -39,7 +43,7 @@
                   "; only finite values are allowed");
  }
  
 -void check_weights(const double* ws, std::size_t n) {
-+double check_weights(const double* ws, std::size_t n) {
++double check_weights(const double* ws, std::size_t n, guarded::WeightStats& st) {
      if (ws == nullptr) fail("weights pointer is null");
      double W = 0;
      for (std::size_t i = 0; i < n; ++i) {
-@@ -50,6 +52,7 @@
+@@ -47,9 +51,16 @@
+             fail("weight at index " + std::to_string(i) + " is " + show(ws[i]) +
+                  "; weights must be finite and >= 0");
+         W += ws[i];
++        // weight guard statistics (read only when weights are given)
++        if (ws[i] == 0.0) st.has_zero = true;
++        else {
++            if (ws[i] < st.min_pos) st.min_pos = ws[i];
++            if (ws[i] > st.max_pos) st.max_pos = ws[i];
++        }
      }
      if (!(W > 0) || !std::isfinite(W))
          fail("weights must sum to a positive finite total, got " + show(W));
@@ -406,7 +856,7 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
  }
  
  int resolve_sig(const Options& options) {
-@@ -72,16 +75,29 @@
+@@ -72,16 +83,29 @@
  void apply_user_weights(siggroup::Groups& g, const std::vector<double>& sorted,
                          const std::vector<double>& wts) {
      const int G = static_cast<int>(g.start.size()) - 1;
@@ -445,10 +895,71 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
  }
  
  struct Agg { std::vector<double> w, wx, wx2; };
-@@ -305,6 +321,142 @@
+@@ -187,11 +211,7 @@
+     sse_add = 0;
+     if (n <= 0) return;
+     const double origin = sorted[lo];
+-    double scale = 0;
+-    for (int e = lo; e < hi; ++e) {
+-        const double ad = std::abs(sorted[e] - origin);
+-        if (ad > scale) scale = ad;
+-    }
++    const double scale = sorted[hi - 1] - origin;
+     if (!(scale > 0) || !std::isfinite(scale)) {
+         mean = origin;
+         return;
+@@ -213,11 +233,10 @@
+     sse_add = 0;
+     if (hi <= lo) return;
+     const double origin = sorted[lo];
+-    double wscale = 0, xscale = 0;
++    double wscale = 0;
++    const double xscale = sorted[hi - 1] - origin;
+     for (int e = lo; e < hi; ++e) {
+         if (w[e] > wscale) wscale = w[e];
+-        const double ad = std::abs(sorted[e] - origin);
+-        if (ad > xscale) xscale = ad;
+     }
+     if (!(wscale > 0) || !std::isfinite(wscale)) {
+         mean = origin;
+@@ -305,6 +324,207 @@
      return r;
  }
  
++// Weight guard only: means and SSE from guarded::bin_moments_stable (positive weights only,
++// origin at a positive-weight point, two passes). Zero-weight rows stay in their bins.
++Result summarize_stable(const std::vector<double>& sorted, const std::vector<double>& w,
++                        std::vector<int> b, int D, int Dprime, int sig,
++                        lex::detail::RefineStats stats, bool presorted,
++                        const std::string& solver_used) {
++    const int k = static_cast<int>(b.size()) - 1;
++    Result r;
++    r.sizes.resize(k);
++    r.centers.resize(k);
++    r.upper.resize(k);
++    double sse = 0;
++    for (int i = 0; i < k; ++i) {
++        const int lo = b[i], hi = b[i + 1];
++        double mean = 0, part = 0;
++        guarded::bin_moments_stable(sorted.data(), w.data(), lo, hi, mean, part);
++        sse += part;
++        r.sizes[i] = hi - lo;
++        r.centers[i] = mean;
++        r.upper[i] = sorted[hi - 1];
++    }
++    r.bounds = std::move(b);
++    r.sse = sse;
++    r.D = D;
++    r.Dprime = Dprime;
++    r.sig = sig;
++    r.sweeps = stats.sweeps;
++    r.moves = stats.moves;
++    r.presorted = presorted;
++    r.solver_used = solver_used;
++    return r;
++}
++
++
 +
 +// ---- parallel prelude and summaries. Enabled by lex::par::cfg().par_misc.
 +
@@ -480,22 +991,53 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
 +        throw std::overflow_error("lex1dx: input range times total weight too large for binary64 weighted sums");
 +}
 +
-+// Same error as check_finite: the lowest index holding a non-finite value.
-+void check_finite_par(const double* xs, std::size_t n) {
++// Min, max and max |x| of the input, filled by the fused parallel pass below.
++struct RangeStats { double lo = 0, hi = 0, amax = 0; };
++
++// check_range / check_weighted_range decisions from precomputed RangeStats (same tests as the
++// serial functions, which compute lo, hi and amax with the same min / max).
++void range_from_stats(const RangeStats& r, std::size_t n) {
++    const double span = r.hi - r.lo, dn = static_cast<double>(n);
++    if (span == 0) return;
++    if (!std::isfinite(span) || !std::isfinite(r.amax * dn) || !std::isfinite(span * span * dn))
++        throw std::overflow_error("lex1dx: input range too large for binary64 sums of squares");
++}
++void weighted_range_from_stats(const RangeStats& r, double W) {
++    const double span = r.hi - r.lo;
++    if (span == 0) return;
++    if (!std::isfinite(r.amax * W) || !std::isfinite(span * span * W))
++        throw std::overflow_error("lex1dx: input range times total weight too large for binary64 weighted sums");
++}
++
++// One pass for check_finite_par and the range statistics. Same error as check_finite (the lowest
++// index holding a non-finite value, reported before any range error). min / max / max|x| are exact,
++// so the combined values equal the serial loop's whatever the split.
++RangeStats check_finite_range_par(const double* xs, std::size_t n) {
 +    if (n == 0) fail("input is empty");
 +    const int nt = lex::par::threads_for(n);
 +    lex::par::Pool& pool = lex::par::shared_pool(lex::par::effective_threads());
 +    std::vector<std::size_t> first(static_cast<std::size_t>(nt), n);
++    std::vector<RangeStats> loc(static_cast<std::size_t>(nt));
 +    pool.run(nt, [&](int t) {
 +        std::size_t lo, hi;
 +        lex::par::part(n, nt, t, lo, hi);
-+        for (std::size_t i = lo; i < hi; ++i)
-+            if (!std::isfinite(xs[i])) { first[static_cast<std::size_t>(t)] = i; return; }
++        double mn = xs[lo], mx = xs[lo], am = 0;
++        for (std::size_t i = lo; i < hi; ++i) {
++            const double x = xs[i];
++            if (!std::isfinite(x)) { first[static_cast<std::size_t>(t)] = i; return; }
++            mn = std::min(mn, x); mx = std::max(mx, x); am = std::max(am, std::fabs(x));
++        }
++        loc[static_cast<std::size_t>(t)] = {mn, mx, am};
 +    });
 +    for (std::size_t f : first)
 +        if (f < n)
 +            fail("input value at index " + std::to_string(f) + " is " + show(xs[f]) +
 +                 "; only finite values are allowed");
++    RangeStats r = loc[0];
++    for (std::size_t t = 1; t < loc.size(); ++t) {
++        r.lo = std::min(r.lo, loc[t].lo); r.hi = std::max(r.hi, loc[t].hi); r.amax = std::max(r.amax, loc[t].amax);
++    }
++    return r;
 +}
 +
 +std::vector<double> copy_par(const double* xs, std::size_t n) {
@@ -588,7 +1130,7 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
  } // namespace
  
  Result cluster(const double* xs, std::size_t n, int k, const Options& options) {
-@@ -312,41 +464,67 @@
+@@ -312,58 +532,98 @@
  }
  
  Result cluster(const double* xs, std::size_t n, int k, const double* weights, const Options& options) {
@@ -598,10 +1140,11 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
 +    clk::time_point tp0 = clk::now(), tp1, tps0;
 +    lex::par::CallScope par_scope(n);
 +    const bool misc = lex::par::cfg().par_misc;
-+    if (misc) check_finite_par(xs, n); else check_finite(xs, n);
++    RangeStats rstats;
++    if (misc) rstats = check_finite_range_par(xs, n); else check_finite(xs, n);
 +    // With k == 1 the partition is fixed and the summaries are computed bin-locally, so no overflowing
 +    // sum can reach the result; the range checks apply from k == 2 on.
-+    if (k != 1) check_range(xs, n);
++    if (k != 1) { if (misc) range_from_stats(rstats, n); else check_range(xs, n); }
 +    if (pf) { tp1 = clk::now(); pf->p_finite += lex::par::secs(tp0, tp1); }
      if (k < 1) fail("k must be at least 1, got " + std::to_string(k));
      if (!(options.tolerance > 0 && options.tolerance < 1))
@@ -609,10 +1152,12 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
      int used_sig = resolve_sig(options);
      const bool weighted = (weights != nullptr);
 -    if (weighted) check_weights(weights, n);
++    guarded::WeightStats wstats;
 +    if (weighted) {
-+        const double W = check_weights(weights, n);
-+        if (k != 1) check_weighted_range(xs, n, W);
++        const double W = check_weights(weights, n, wstats);
++        if (k != 1) { if (misc) weighted_range_from_stats(rstats, W); else check_weighted_range(xs, n, W); }
 +    }
++    const bool weight_guard = guarded::weight_guard_fires(weighted, wstats);
  
 -    std::vector<double> sorted(xs, xs + n);
 +    const auto tc0 = clk::now();
@@ -641,10 +1186,10 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
          int sig = used_sig;
 -        auto g = siggroup::group_fast(sorted, sig);
 +        const bool par_group = misc && lex::par::effective_threads() > 1;
-+        // cluster() reads only start / mean / w; the long double sum / sumsq stay out of the
-+        // parallel path (the serial path still stores them, as before).
++        // cluster() reads only start / mean / w; the long double sum / sumsq stay out of both
++        // the parallel path and the serial path (both call group_fast with KeepMoments false).
 +        auto make_groups = [&](int sg) {
-+            return par_group ? siggroup::group_fast_par(sorted, sg, false) : siggroup::group_fast(sorted, sg);
++            return par_group ? siggroup::group_fast_par(sorted, sg, false) : siggroup::group_fast<false>(sorted, sg);
 +        };
 +        const auto tg0 = clk::now();
 +        auto g = make_groups(sig);
@@ -660,9 +1205,12 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
 +        const auto tg1 = clk::now();
 +        if (pf) pf->sg_group += lex::par::secs(tg0, tg1);
          if (static_cast<int>(g.w.size()) < k && static_cast<int>(g.w.size()) < D) {
-             if (weighted) storage = std::make_unique<Atoms>(sorted, wts, 0.0);
-             else storage = std::make_unique<Atoms>(sorted, 0.0);
-@@ -355,15 +533,23 @@
+-            if (weighted) storage = std::make_unique<Atoms>(sorted, wts, 0.0);
+-            else storage = std::make_unique<Atoms>(sorted, 0.0);
++            if (weighted) storage = std::make_unique<Atoms>(std::move(sorted), std::move(wts), 0.0);
++            else storage = std::make_unique<Atoms>(std::move(sorted), 0.0);
+             used_sig = 0;
+         } else {
              used_sig = sig;
              elem_start = std::move(g.start);
              lex::detail::sort_pairs(g.mean, g.w);
@@ -672,32 +1220,42 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
              map_groups = true;
          }
      } else if (weighted) {
-         storage = std::make_unique<Atoms>(sorted, wts, 0.0);
-+    } else if (misc) {
-+        // The unweighted full-precision Atoms keeps its own copy of the sorted values; hand them over
-+        // instead of copying (summarize then reads a.sorted, which holds the same values).
-+        storage = std::make_unique<Atoms>(std::move(sorted), 0.0);
-+        sorted_ref = &storage->sorted;
+-        storage = std::make_unique<Atoms>(sorted, wts, 0.0);
++        storage = std::make_unique<Atoms>(std::move(sorted), std::move(wts), 0.0);
      } else {
-         storage = std::make_unique<Atoms>(sorted, 0.0);
+-        storage = std::make_unique<Atoms>(sorted, 0.0);
++        // 0.1.6: ungrouped fits hand the raw buffers to Atoms; summaries read them back from a.sorted / a.elem_weight.
++        storage = std::make_unique<Atoms>(std::move(sorted), 0.0);
      }
++    if (!map_groups) sorted_ref = &storage->sorted; // the moved-from `sorted` must not be read
      Atoms& a = *storage;
++    // One Collapse entry point for the main pass and for Candidate 2: the parallel Collapse when enabled,
++    // else the serial one (bit-identical bounds by design).
++    auto run_collapse = [&](int target) {
++        return lex::par::cfg().par_collapse ? lex::par::par_tuned_collapse(a, target, nullptr)
++                                            : tuned_collapse(a, target, nullptr);
++    };
 +    if (pf) { tp1 = clk::now(); pf->atoms += lex::par::secs(tp0, tp1); tp0 = tp1; }
      a.presorted = !did_sort;
      const int Dprime = a.d;
      int kk = k;
-@@ -377,8 +563,10 @@
+@@ -377,8 +637,14 @@
          const int m = static_cast<int>(std::max<std::size_t>(static_cast<std::size_t>(kk),
                                                               std::min<std::size_t>(Mreq, static_cast<std::size_t>(a.d))));
          if (m >= a.d) groups = a.start;
-+        else if (lex::par::cfg().par_collapse) groups = lex::par::par_tuned_collapse(a, m, nullptr);
-         else groups = tuned_collapse(a, m, nullptr);
+-        else groups = tuned_collapse(a, m, nullptr);
++        else groups = run_collapse(m);
      }
 +    if (pf) { tp1 = clk::now(); pf->collapse += lex::par::secs(tp0, tp1); tp0 = tp1; }
++
++    // Value guard: constant-time check on the raw endpoints of the first two and last two
++    // groups (grouped precision maps group bounds to raw elements through elem_start).
++    const bool value_guard = guarded::value_guard_fires(
++        map_groups ? sorted.data() : a.sorted.data(), groups, map_groups ? elem_start.data() : nullptr);
  
      const std::string requested = (options.solver == Solver::Ckmeans) ? "ckmeans" : "wilber";
      std::string solver_used = requested;
-@@ -398,15 +586,20 @@
+@@ -398,15 +664,78 @@
          solver_used = used_fallback ? "ckmeans" : "wilber";
      }
  
@@ -709,19 +1267,78 @@ diff -ruN W_pristine/cpp/src/lex1dx.cpp W/cpp/src/lex1dx.cpp
      if (!preserve_exact)
          stats = lex::detail::refine(a, b, options.tolerance);
 +    if (pf) { tp1 = clk::now(); pf->refine += lex::par::secs(tp0, tp1); tp0 = tp1; }
++    // Value guard, full precision (sig = 0), DP ran: extra candidates. Candidate 0 (above) is
++    // the 0.1.6 result. Candidate 1: exact_local on the groups (then Refine unless Exact).
++    // Candidate 2 (not Exact): Collapse to k, then Refine. A candidate replaces the current best
++    // only if guarded::strictly_better (finite, and lower by more than a relative 1e-12), so
++    // ties and rounding-level differences keep the incumbent (Candidate 0, or Candidate 1 if it
++    // has already won). Candidate 1 is skipped, never thrown, if its back-pointer table would
++    // exceed the 2 GiB cap or if a positive weight divided by the largest weight would be zero
++    // or a subnormal value.
++    int candidate = 0;
++    const int G = static_cast<int>(groups.size()) - 1;
++    if (value_guard && used_sig == 0 && !map_groups && kk > 1 && kk < G) {
++        const double* xr = a.sorted.data();
++        const double* wr = weighted ? a.elem_weight.data() : nullptr;
++        double best = guarded::stable_sse(xr, wr, b);
++        try {
++            if (guarded::extra_candidate_fits(kk, G) && guarded::weights_normalize(weighted, wstats)) {
++                std::vector<int> b1 = guarded::exact_local(xr, wr, weighted ? wstats.max_pos : 1.0, groups, kk);
++                lex::detail::RefineStats s1;
++                if (!preserve_exact) s1 = lex::detail::refine(a, b1, options.tolerance);
++                const double c1 = guarded::stable_sse(xr, wr, b1);
++                if (guarded::strictly_better(c1, best)) { best = c1; b = std::move(b1); stats = s1; candidate = 1; }
++            }
++        } catch (const std::bad_alloc&) {
++            // skip Candidate 1
++        }
++        if (options.mode != Mode::Exact) {
++            // Candidate 2 Collapse must not add to the main-pass c_heap / merges counters.
++            lex::par::Prof* hold = lex::par::prof();
++            lex::par::prof() = nullptr;
++            std::vector<int> b2;
++            try {
++                b2 = run_collapse(kk);
++            } catch (...) {
++                lex::par::prof() = hold;
++                throw;
++            }
++            lex::par::prof() = hold;
++            const lex::detail::RefineStats s2 = lex::detail::refine(a, b2, options.tolerance);
++            const double c2 = guarded::stable_sse(xr, wr, b2);
++            if (guarded::strictly_better(c2, best)) { best = c2; b = std::move(b2); stats = s2; candidate = 2; }
++        }
++    }
++
++    if (pf) { tp1 = clk::now(); pf->candidates += lex::par::secs(tp0, tp1); tp0 = tp1; }
++
      if (map_groups) b = map_raw(b, elem_start, true);
-     if (weighted) return summarize_weighted(sorted, wts, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
+-    if (weighted) return summarize_weighted(sorted, wts, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
 -    return summarize_raw(sorted, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
-+    Result res = (misc && lex::par::effective_threads() > 1) ? summarize_raw_par(*sorted_ref, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used)
-+                      : summarize_raw(*sorted_ref, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
++    // Ungrouped fits moved the raw buffers into Atoms; grouped fits keep their own raw buffers.
++    const auto& raw = *sorted_ref;
++    Result r;
++    if (weighted) {
++        const auto& raw_weights = map_groups ? wts : a.elem_weight;
++        if (weight_guard)
++            r = summarize_stable(raw, raw_weights, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
++        else
++            r = summarize_weighted(raw, raw_weights, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
++    } else {
++        r = (misc && lex::par::effective_threads() > 1)
++                ? summarize_raw_par(raw, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used)
++                : summarize_raw(raw, std::move(b), D, Dprime, used_sig, stats, !did_sort, solver_used);
++    }
++    r.guarded = value_guard || weight_guard;
++    r.candidate = candidate;
 +    if (pf) { pf->summarize += lex::par::secs(tp0, clk::now()); }
-+    return res;
++    return r;
  }
  
  int Result::assign(double x) const {
 diff -ruN W_pristine/cpp/src/par.hpp W/cpp/src/par.hpp
 --- W_pristine/cpp/src/par.hpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/src/par.hpp	2026-11-29 14:05:30.000000000 -0500
++++ W/cpp/src/par.hpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,293 @@
 +// Parallel switches and per-phase profiling hooks for lex1dx (internal, not public API).
 +// Defaults reproduce stock behaviour exactly (serial sort, serial tuned_collapse).
@@ -817,7 +1434,7 @@ diff -ruN W_pristine/cpp/src/par.hpp W/cpp/src/par.hpp
 +
 +// Timings (seconds) of the phases of one cluster() call. Filled only if prof() != nullptr.
 +struct Prof {
-+    double prelude = 0, sort = 0, atoms = 0, collapse = 0, dp = 0, refine = 0, summarize = 0;
++    double prelude = 0, sort = 0, atoms = 0, collapse = 0, dp = 0, refine = 0, candidates = 0, summarize = 0;
 +    // collapse sub-steps
 +    double c_cost = 0;      // ids + adjacent merge costs (stock: linked-list walk + cost)
 +    double c_thresh = 0;    // threshold selection (stock: copy + nth_element)
@@ -1017,8 +1634,8 @@ diff -ruN W_pristine/cpp/src/par.hpp W/cpp/src/par.hpp
 +
 +} // namespace lex::par
 diff -ruN W_pristine/cpp/src/refine.cpp W/cpp/src/refine.cpp
---- W_pristine/cpp/src/refine.cpp	2026-11-29 14:18:39.562890464 -0500
-+++ W/cpp/src/refine.cpp	2026-11-29 00:11:18.000000000 -0500
+--- W_pristine/cpp/src/refine.cpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/src/refine.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -26,6 +26,7 @@
  // guard, a pass also stops when a sweep ends on a partition already seen in that pass. Without a
  // cycle the guard never fires, so it changes no result.
@@ -1069,9 +1686,49 @@ diff -ruN W_pristine/cpp/src/refine.cpp W/cpp/src/refine.cpp
      };
      run(false);
 diff -ruN W_pristine/cpp/src/siggroup.hpp W/cpp/src/siggroup.hpp
---- W_pristine/cpp/src/siggroup.hpp	2026-11-29 14:18:39.562890464 -0500
-+++ W/cpp/src/siggroup.hpp	2026-11-29 00:11:18.000000000 -0500
-@@ -62,25 +62,18 @@
+--- W_pristine/cpp/src/siggroup.hpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/src/siggroup.hpp	2026-12-02 09:42:11.000000000 -0500
+@@ -9,6 +9,8 @@
+ #include <cmath>
+ #include <cstddef>
+ #include <cstdint>
++#include <cstring>
++#include <limits>
+ #include <vector>
+ 
+ namespace siggroup {
+@@ -24,6 +26,30 @@
+     return key;
+ }
+ 
++// Step inward by the same eight representable values as the conservative
++// nextafter loop. The integer shortcut applies only to normal binary64 values
++// far enough from the subnormal boundary that all eight steps are normal.
++inline double inward_upper(double hi) {
++    if constexpr (std::numeric_limits<double>::is_iec559 &&
++                  sizeof(double) == sizeof(std::uint64_t)) {
++        if (std::isnormal(hi) && hi >= 2 * std::numeric_limits<double>::min()) {
++            const double one = 1.0;
++            std::uint64_t one_bits = 0;
++            std::memcpy(&one_bits, &one, sizeof(one_bits));
++            if (one_bits == 0x3ff0000000000000ULL) {
++                std::uint64_t bits;
++                std::memcpy(&bits, &hi, sizeof(bits));
++                bits -= 8;
++                std::memcpy(&hi, &bits, sizeof(hi));
++                return hi;
++            }
++        }
++    }
++    const double ninf = -std::numeric_limits<double>::infinity();
++    for (int u = 0; u < 8; ++u) hi = std::nextafter(hi, ninf);
++    return hi;
++}
++
+ struct Groups {
+     std::vector<int> start;     // length D'+1, last = n
+     std::vector<double> mean, w;
+@@ -62,25 +88,17 @@
      return g;
  }
  
@@ -1100,25 +1757,41 @@ diff -ruN W_pristine/cpp/src/siggroup.hpp W/cpp/src/siggroup.hpp
 -    g.sum.reserve(n / 8 + 2);
 -    g.sumsq.reserve(n / 8 + 2);
 -
-     const double ninf = -__builtin_inf();
+-    const double ninf = -__builtin_inf();
 -    std::size_t i = 0;
 -    while (i < n) {
 +    while (i < stop) {
          const double xi = sorted[i];
          const double kk = sig_key(xi, sig);
          const bool zero = (xi == 0.0);
-@@ -117,16 +110,37 @@
+@@ -94,8 +112,7 @@
+             mag_lo = p_lo * 1.0000000001;
+             mag_hi = p_hi * 0.9999999999;
+             if (mag_lo >= mag_hi) { mag_lo = p_hi; mag_hi = p_lo; } // empty fast range
+-            hi = (slot + 0.5) * qscale;
+-            for (int u = 0; u < 8; ++u) hi = std::nextafter(hi, ninf);
++            if (xi > 0) hi = inward_upper((slot + 0.5) * qscale);
+         }
+         const bool vanishing = !zero && (!(qscale > 0.0) || !std::isfinite(qscale));
+         auto same_as = [&](double xj) -> bool {
+@@ -113,20 +130,45 @@
+         // Always consume the first observation.
+         std::size_t j = i + 1;
+         const long double x0 = xi;
+-        long double s = x0, qq = x0 * x0;
++        long double s = x0, qq = 0;
++        if constexpr (kSums) qq = x0 * x0;
          while (j < n && same_as(sorted[j])) {
              const long double x = sorted[j];
              s += x;
 -            qq += x * x;
-+            if (kSums) qq += x * x;
++            if constexpr (kSums) qq += x * x;
              ++j;
          }
          g.start.push_back(static_cast<int>(i));
 -        g.sum.push_back(s);
 -        g.sumsq.push_back(qq);
-+        if (kSums) {
++        if constexpr (kSums) {
 +            g.sum.push_back(s);
 +            g.sumsq.push_back(qq);
 +        }
@@ -1136,21 +1809,24 @@ diff -ruN W_pristine/cpp/src/siggroup.hpp W/cpp/src/siggroup.hpp
 +//     slightly shrunk upper bound of the nearbyint slot (no log10/pow),
 +//   * decade edges, zeros, and sign changes: fall back to sig_key.
 +// No hash table and no per-element key array. Groups match group_ref.
++template <bool KeepMoments = true>
 +inline Groups group_fast(const std::vector<double>& sorted, int sig) {
 +    Groups g;
 +    const std::size_t n = sorted.size();
 +    g.start.reserve(n / 8 + 2);
 +    g.mean.reserve(n / 8 + 2);
 +    g.w.reserve(n / 8 + 2);
-+    g.sum.reserve(n / 8 + 2);
-+    g.sumsq.reserve(n / 8 + 2);
-+    group_fast_run<true>(sorted, sig, 0, n, g);
++    if constexpr (KeepMoments) {
++        g.sum.reserve(n / 8 + 2);
++        g.sumsq.reserve(n / 8 + 2);
++    }
++    group_fast_run<KeepMoments>(sorted, sig, 0, n, g);
      g.start.push_back(static_cast<int>(n));
      return g;
  }
 diff -ruN W_pristine/cpp/src/siggroup_par.hpp W/cpp/src/siggroup_par.hpp
 --- W_pristine/cpp/src/siggroup_par.hpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/src/siggroup_par.hpp	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/src/siggroup_par.hpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,153 @@
 +// Thread-parallel 5-significant-digit grouping (internal; needs par.hpp, so it is kept out of
 +// siggroup.hpp, which stays dependency-free for the R/Scala syncs).
@@ -1306,8 +1982,8 @@ diff -ruN W_pristine/cpp/src/siggroup_par.hpp W/cpp/src/siggroup_par.hpp
 +
 +} // namespace siggroup
 diff -ruN W_pristine/cpp/src/sort.cpp W/cpp/src/sort.cpp
---- W_pristine/cpp/src/sort.cpp	2026-11-29 14:18:39.566890476 -0500
-+++ W/cpp/src/sort.cpp	2026-11-29 00:11:18.000000000 -0500
+--- W_pristine/cpp/src/sort.cpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/src/sort.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -6,13 +6,52 @@
  // Sorting with an O(n) sorted-input check, and canonical ordering so results do not depend on the
  // input order or on the standard library's sort (see the tie-break rule in README.md).
@@ -1362,55 +2038,132 @@ diff -ruN W_pristine/cpp/src/sort.cpp W/cpp/src/sort.cpp
      // become the same bits and the sorted array is fully determined by the input multiset.
      for (double& x : v) x = x + 0.0;
 diff -ruN W_pristine/cpp/src/tuned_collapse.hpp W/cpp/src/tuned_collapse.hpp
---- W_pristine/cpp/src/tuned_collapse.hpp	2026-11-29 14:18:39.566890476 -0500
-+++ W/cpp/src/tuned_collapse.hpp	2026-11-29 00:11:18.000000000 -0500
-@@ -2,6 +2,7 @@
+--- W_pristine/cpp/src/tuned_collapse.hpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/src/tuned_collapse.hpp	2026-12-02 09:42:11.000000000 -0500
+@@ -2,7 +2,12 @@
  // Extracted from lex_stages.cpp so drivers can share it. Not part of lex1d.
  #pragma once
  #include "detail.hpp"
 +#include "par.hpp"
  #include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstring>
++#include <limits>
  #include <string>
  #include <vector>
-@@ -88,6 +89,7 @@
+ 
+@@ -27,7 +32,7 @@
+ // Directional binary min-heap used only for the one-at-a-time finish of tuned batch.
+ class MinHeapDir {
+ public:
+-    explicit MinHeapDir(int capacity) : key_(capacity), heap_(capacity), pos_(capacity, -1) {}
++    MinHeapDir(int capacity, int id_capacity) : key_(capacity), heap_(capacity), pos_(id_capacity, -1) {}
+     void append(int id, double k) { put(id, k, size_++); }
+     void heapify() { for (int i = size_ / 2 - 1; i >= 0; --i) down(i); }
+     int pop() {
+@@ -75,20 +80,27 @@
+     }
+ };
+ 
+-// Tuned batch: 75th-percentile threshold, no extra need-th nth_element, reused
+-// pass buffers, and a real heap finish once (bins-target) <= 16384.
++// Tuned batch: exact 75th-percentile threshold in each pass and a heap finish
++// once (bins-target) <= 16384.
+ static std::vector<int> tuned_collapse(const lex::detail::Atoms& a, int target, CollapseStats* stats = nullptr) {
+     const int d = a.d;
+     std::vector<int> prev(d), next(d), ids;
+     std::vector<double> costs, tmp;
+     ids.reserve(static_cast<std::size_t>(d));
+     costs.reserve(static_cast<std::size_t>(d));
+-    tmp.reserve(static_cast<std::size_t>(d));
+     for (int j = 0; j < d; ++j) { prev[j] = j - 1; next[j] = j + 1; }
      auto cost = [&](int x) { return a.merge_cost(a.start[prev[x]], a.start[x], a.start[next[x]]); };
  
++    struct Bin { double weight; double mean; };
++    auto bin = [&](int lo, int hi) {
++        if (!a.weighted) return Bin{static_cast<double>(hi - lo), a.mean(lo, hi)};
++        const double w = a.wsum(lo, hi);
++        return Bin{w, w == 0 ? 0.0 : a.wS(lo, hi) / w};
++    };
++
      auto heap_finish = [&](int& bins) {
+-        MinHeapDir heap(d);
 +        const auto hf0 = lex::par::clk::now();
-         MinHeapDir heap(d);
++        MinHeapDir heap(bins - 1, d);
          for (int x = next[0]; x < d; x = next[x]) heap.append(x, cost(x));
          heap.heapify();
-@@ -104,6 +106,7 @@
+         int merged = 0;
+@@ -104,26 +116,62 @@
              if (q < d && heap.has(q)) heap.update(q, cost(q));
          }
          if (stats) { stats->passes += 1; stats->merges_per_pass.push_back(merged); }
 +        if (auto* pf = lex::par::prof()) { pf->c_heap += lex::par::secs(hf0, lex::par::clk::now()); pf->merges += merged; }
      };
  
++    constexpr std::size_t buckets = 2048;
++    auto exponent_bucket = [](double z) {
++        std::uint64_t bits = 0;
++        std::memcpy(&bits, &z, std::min(sizeof(bits), sizeof(z)));
++        return static_cast<std::size_t>(bits >> 52);
++    };
++    const bool can_bucket = std::numeric_limits<double>::is_iec559 &&
++        sizeof(double) == sizeof(std::uint64_t) && exponent_bucket(1.0) == 1023;
      int bins = d;
-@@ -112,6 +115,7 @@
+     const int cutover = 16384;
+     const double q = 0.75;
      while (bins > target) {
          const int need = bins - target;
          if (need <= cutover) { heap_finish(bins); break; }
 +        const auto r0 = lex::par::clk::now();
          ids.clear();
          costs.clear();
++        std::array<std::size_t, buckets> counts{};
++        bool use_buckets = can_bucket;
++        Bin left = bin(a.start[0], a.start[next[0]]);
          for (int x = next[0]; x < d; x = next[x]) {
-@@ -119,11 +123,13 @@
-             costs.push_back(cost(x));
++            const Bin right = bin(a.start[x], a.start[next[x]]);
+             ids.push_back(x);
+-            costs.push_back(cost(x));
++            const double diff = left.mean - right.mean;
++            const double c = left.weight == 0 || right.weight == 0 ?
++                0.0 : left.weight * right.weight / (left.weight + right.weight) * diff * diff;
++            costs.push_back(c);
++            if (use_buckets) {
++                const auto b = exponent_bucket(c);
++                if (b < buckets - 1) ++counts[b];
++                else use_buckets = false;
++            }
++            left = right;
          }
          if (ids.empty()) break;
+-        tmp.assign(costs.begin(), costs.end());
+-        const std::size_t qi = std::min(tmp.size() - 1,
+-            static_cast<std::size_t>(q * static_cast<double>(tmp.size())));
+-        std::nth_element(tmp.begin(), tmp.begin() + qi, tmp.end());
+-        const double thr = tmp[qi];
 +        const auto r1 = lex::par::clk::now();
-         tmp.assign(costs.begin(), costs.end());
-         const std::size_t qi = std::min(tmp.size() - 1,
-             static_cast<std::size_t>(q * static_cast<double>(tmp.size())));
-         std::nth_element(tmp.begin(), tmp.begin() + qi, tmp.end());
-         const double thr = tmp[qi];
++        const std::size_t qi = std::min(costs.size() - 1,
++            static_cast<std::size_t>(q * static_cast<double>(costs.size())));
++        std::size_t index = qi;
++        if (use_buckets) {
++            // The exponent orders disjoint ranges of nonnegative finite doubles.
++            // Select the original rank exactly within its range.
++            std::size_t b = 0;
++            while (counts[b] <= index) index -= counts[b++];
++            tmp.clear();
++            tmp.reserve(counts[b]);
++            for (double c : costs) if (exponent_bucket(c) == b) tmp.push_back(c);
++        } else {
++            tmp.assign(costs.begin(), costs.end());
++        }
++        std::nth_element(tmp.begin(), tmp.begin() + index, tmp.end());
++        const double thr = tmp[index];
 +        const auto r2 = lex::par::clk::now();
          int merged = 0;
          bool skip = false;
          for (std::size_t i = 0; i < ids.size() && bins > target; ++i) {
-@@ -139,14 +145,24 @@
+@@ -139,14 +187,24 @@
                  skip = true;
              }
          }
@@ -1437,7 +2190,7 @@ diff -ruN W_pristine/cpp/src/tuned_collapse.hpp W/cpp/src/tuned_collapse.hpp
  
 diff -ruN W_pristine/cpp/src/tuned_collapse_par.hpp W/cpp/src/tuned_collapse_par.hpp
 --- W_pristine/cpp/src/tuned_collapse_par.hpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/src/tuned_collapse_par.hpp	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/src/tuned_collapse_par.hpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,311 @@
 +// Thread-parallel tuned batch Collapse. Internal, not part of the public API.
 +//
@@ -1722,7 +2475,7 @@ diff -ruN W_pristine/cpp/src/tuned_collapse_par.hpp W/cpp/src/tuned_collapse_par
 +    const int end = static_cast<int>(m) + 1;
 +    if (run_heap) {
 +        auto cost = [&](int x) { return a.merge_cost(S[prv[x]], S[x], S[nxt[x]]); };
-+        MinHeapDir heap(static_cast<int>(m) + 2);
++        MinHeapDir heap(static_cast<int>(m) + 2, static_cast<int>(m) + 2);
 +        for (int x = 1; x < end; ++x) heap.append(x, cost(x));
 +        heap.heapify();
 +        int merged = 0;
@@ -1752,7 +2505,7 @@ diff -ruN W_pristine/cpp/src/tuned_collapse_par.hpp W/cpp/src/tuned_collapse_par
 +} // namespace lex::par
 diff -ruN W_pristine/cpp/stress/run_sanitizers.sh W/cpp/stress/run_sanitizers.sh
 --- W_pristine/cpp/stress/run_sanitizers.sh	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/run_sanitizers.sh	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/stress/run_sanitizers.sh	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,47 @@
 +#!/usr/bin/env bash
 +# Sanitizer pass over the unit tests and the parallel-path tests.
@@ -1803,7 +2556,7 @@ diff -ruN W_pristine/cpp/stress/run_sanitizers.sh W/cpp/stress/run_sanitizers.sh
 +echo DONE >> "$O/summary.txt"
 diff -ruN W_pristine/cpp/stress/stress_cluster.cpp W/cpp/stress/stress_cluster.cpp
 --- W_pristine/cpp/stress/stress_cluster.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/stress_cluster.cpp	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/stress/stress_cluster.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,135 @@
 +// cluster()-level identity stress: all parallel switches off (stock code paths) vs on, over data
 +// shapes, k, Collapse targets (coarse_groups), modes (Tuned / Sig5), weighted input, thread counts.
@@ -1942,7 +2695,7 @@ diff -ruN W_pristine/cpp/stress/stress_cluster.cpp W/cpp/stress/stress_cluster.c
 +}
 diff -ruN W_pristine/cpp/stress/stress_collapse.cpp W/cpp/stress/stress_collapse.cpp
 --- W_pristine/cpp/stress/stress_collapse.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/stress_collapse.cpp	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/stress/stress_collapse.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,69 @@
 +// Collapse-level identity stress test: tuned_collapse (stock) vs par_tuned_collapse on many shapes,
 +// thread counts and chunk sizes. Compares bounds and merges-per-pass.
@@ -2015,7 +2768,7 @@ diff -ruN W_pristine/cpp/stress/stress_collapse.cpp W/cpp/stress/stress_collapse
 +}
 diff -ruN W_pristine/cpp/stress/stress_refine.cpp W/cpp/stress/stress_refine.cpp
 --- W_pristine/cpp/stress/stress_refine.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/stress_refine.cpp	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/stress/stress_refine.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,47 @@
 +// Refine with exact active-set skipping vs stock order: identical move trace, bounds, sweeps, moves.
 +#include "detail.hpp"
@@ -2066,7 +2819,7 @@ diff -ruN W_pristine/cpp/stress/stress_refine.cpp W/cpp/stress/stress_refine.cpp
 +}
 diff -ruN W_pristine/cpp/stress/stress_sig5.cpp W/cpp/stress/stress_sig5.cpp
 --- W_pristine/cpp/stress/stress_sig5.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/stress/stress_sig5.cpp	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/stress/stress_sig5.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,220 @@
 +// Sig5 atoms identity stress: serial (all parallel switches off) vs parallel at several thread counts.
 +//  A. siggroup::group_fast vs group_fast_par (start / w / mean always; sum / sumsq with keep_sums).
@@ -2288,10 +3041,490 @@ diff -ruN W_pristine/cpp/stress/stress_sig5.cpp W/cpp/stress/stress_sig5.cpp
 +    std::cout << "cases=" << g_cases << " mismatches=" << g_bad << "\n";
 +    return g_bad != 0;
 +}
+diff -ruN W_pristine/cpp/tests/test_guarded.cpp W/cpp/tests/test_guarded.cpp
+--- W_pristine/cpp/tests/test_guarded.cpp	1969-12-31 19:00:00.000000000 -0500
++++ W/cpp/tests/test_guarded.cpp	2026-12-02 09:42:11.000000000 -0500
+@@ -0,0 +1,476 @@
++// 0.1.7 guarded numerical edge cases: stress pins against rational references
++// (exact Fraction arithmetic on the binary64 inputs, brute force over all partitions),
++// the two guards, and exact_local called directly.
++#include "lex1dx/lex1dx.hpp"
++#include "guarded.hpp"
++#include "par.hpp"
++#include "siggroup.hpp"
++#include "siggroup_par.hpp"
++#include "support.hpp"
++
++#include <cmath>
++#include <limits>
++#include <string>
++#include <vector>
++#include <stdexcept>
++
++using lex1dx::Mode;
++using lex1dx::Options;
++using lex1dx::Result;
++using lex1dx::Solver;
++
++namespace {
++
++bool rel_close(double got, double want, double rel = 1e-12) {
++    return std::abs(got - want) <= rel * std::abs(want);
++}
++
++std::string show_b(const std::vector<int>& b) {
++    std::string s;
++    for (int v : b) s += (s.empty() ? "" : ",") + std::to_string(v);
++    return s;
++}
++
++Options opt(Mode mode, Solver solver = Solver::Wilber, int sig = -1) {
++    Options o;
++    o.mode = mode;
++    o.solver = solver;
++    o.sig = sig;
++    return o;
++}
++
++const Options kExactW = opt(Mode::Exact, Solver::Wilber);
++const Options kExactC = opt(Mode::Exact, Solver::Ckmeans);
++const Options kFullW = opt(Mode::Tuned, Solver::Wilber, 0);
++const Options kFullC = opt(Mode::Tuned, Solver::Ckmeans, 0);
++const Options kGrouped = opt(Mode::Tuned, Solver::Wilber, 5);
++
++Result fit(const std::vector<double>& x, const std::vector<double>& w, int k, const Options& o) {
++    return w.empty() ? lex1dx::cluster(x, k, o) : lex1dx::cluster(x, w, k, o);
++}
++
++void same_result(const char* what, const Result& a, const Result& b) {
++    CHECK_MSG(a.bounds == b.bounds, std::string(what) + " bounds");
++    CHECK_MSG(a.centers == b.centers, std::string(what) + " centers");
++    CHECK_MSG(a.upper == b.upper, std::string(what) + " upper");
++    CHECK_MSG(a.sizes == b.sizes, std::string(what) + " sizes");
++    CHECK_MSG(a.sse == b.sse, std::string(what) + " sse");
++    CHECK_MSG(a.guarded == b.guarded, std::string(what) + " guarded");
++    CHECK_MSG(a.candidate == b.candidate, std::string(what) + " candidate");
++    CHECK_MSG(a.solver_used == b.solver_used, std::string(what) + " solver");
++    CHECK_MSG(a.D == b.D && a.Dprime == b.Dprime && a.sig == b.sig, std::string(what) + " D/sig");
++    CHECK_MSG(a.sweeps == b.sweeps && a.moves == b.moves && a.presorted == b.presorted,
++              std::string(what) + " sweeps/moves/presorted");
++}
++
++/// Bounds, SSE and the guard flag in one pin. candidate < 0 skips the candidate check.
++void pin(const char* what, const std::vector<double>& x, const std::vector<double>& w, int k,
++         const Options& o, const std::vector<int>& want_b, double want_sse, bool want_guarded,
++         int want_candidate = -1) {
++    const Result r = fit(x, w, k, o);
++    CHECK_MSG(r.bounds == want_b, std::string(what) + " bounds " + show_b(r.bounds));
++    CHECK_MSG(rel_close(r.sse, want_sse), std::string(what) + " sse " + std::to_string(r.sse));
++    CHECK_MSG(r.guarded == want_guarded, std::string(what) + " guarded");
++    if (want_candidate >= 0)
++        CHECK_MSG(r.candidate == want_candidate, std::string(what) + " candidate " + std::to_string(r.candidate));
++    CHECK(r.solver_used == "wilber" || r.solver_used == "ckmeans");
++}
++
++std::vector<int> iota_bounds(int n) {
++    std::vector<int> g(static_cast<std::size_t>(n) + 1);
++    for (int i = 0; i <= n; ++i) g[static_cast<std::size_t>(i)] = i;
++    return g;
++}
++
++std::vector<int> local(const std::vector<double>& x, const std::vector<double>& w, int k) {
++    double ws = 1;
++    if (!w.empty()) {
++        ws = 0;
++        for (double v : w) if (v > ws) ws = v;
++    }
++    return lex1dx::guarded::exact_local(x.data(), w.empty() ? nullptr : w.data(), ws,
++                                        iota_bounds(static_cast<int>(x.size())), k);
++}
++
++} // namespace
++
++int main() {
++    const std::vector<double> none;
++    const double e10 = 1e10, e12 = 1e12, e16 = 1e16;
++
++    test("pin 1: [0,1,11,1e20] k=3, value guard, SSE 0.5 (kept from 0.1.6)", [&] {
++        const std::vector<double> x = {0, 1, 11, 1e20};
++        for (const auto& o : {kExactW, kExactC, kFullW, kFullC})
++            pin("p1", x, none, 3, o, {0, 2, 3, 4}, 0.5, true, 0);
++    });
++
++    test("pin 2: [0,1,4,1e10] k=3, exact 4.5 -> 0.5 via exact_local; full keeps 0.1.6 0.5", [&] {
++        const std::vector<double> x = {0, 1, 4, 1e10};
++        pin("p2 exact wilber", x, none, 3, kExactW, {0, 2, 3, 4}, 0.5, true, 1);
++        pin("p2 exact ckmeans", x, none, 3, kExactC, {0, 2, 3, 4}, 0.5, true, 1);
++        pin("p2 full wilber", x, none, 3, kFullW, {0, 2, 3, 4}, 0.5, true, 0);
++        pin("p2 full ckmeans", x, none, 3, kFullC, {0, 2, 3, 4}, 0.5, true, 0);
++    });
++
++    test("pin 3: [0,1,4,1e9] k=3", [&] {
++        const std::vector<double> x = {0, 1, 4, 1e9};
++        pin("p3 exact wilber", x, none, 3, kExactW, {0, 2, 3, 4}, 0.5, true, 1);
++        pin("p3 exact ckmeans", x, none, 3, kExactC, {0, 2, 3, 4}, 0.5, true, 0);
++        pin("p3 full wilber", x, none, 3, kFullW, {0, 2, 3, 4}, 0.5, true, 0);
++        pin("p3 full ckmeans", x, none, 3, kFullC, {0, 2, 3, 4}, 0.5, true, 0);
++    });
++
++    test("pin 4: six-point [0,A,A+1,A+4,A+4.5,A+9], A=1e10, k=4: 5/8 not 26/3", [&] {
++        const std::vector<double> x = {0, e10, e10 + 1, e10 + 4, e10 + 4.5, e10 + 9};
++        pin("p4 exact wilber", x, none, 4, kExactW, {0, 1, 3, 5, 6}, 0.625, true, 1);
++        pin("p4 exact ckmeans", x, none, 4, kExactC, {0, 1, 3, 5, 6}, 0.625, true, 1);
++        pin("p4 full wilber", x, none, 4, kFullW, {0, 1, 3, 5, 6}, 0.625, true, 0);
++        pin("p4 full ckmeans", x, none, 4, kFullC, {0, 1, 3, 5, 6}, 0.625, true, 0);
++        // A = 100: no guard, 0.1.6 path
++        const std::vector<double> y = {0, 100, 101, 104, 104.5, 109};
++        pin("p4 A=100 exact", y, none, 4, kExactW, {0, 1, 3, 5, 6}, 0.625, false, 0);
++    });
++
++    test("pin 5: [-1e10,0,1,4,1e10] k=4, two-sided term fires, SSE 0.5 unchanged", [&] {
++        const std::vector<double> x = {-1e10, 0, 1, 4, 1e10};
++        const auto g = iota_bounds(5);
++        CHECK(lex1dx::guarded::value_guard_ratio(x.data(), g, nullptr) > lex1dx::guarded::kValueGuardRatio);
++        for (const auto& o : {kExactW, kExactC, kFullW, kFullC})
++            pin("p5", x, none, 4, o, {0, 1, 3, 4, 5}, 0.5, true, 0);
++    });
++
++    test("pin 6: [0,15,19,22,23,30,43,1e10] full k=3: b=0,5,7,8 SSE 435.3 (DP kept)", [&] {
++        const std::vector<double> x = {0, 15, 19, 22, 23, 30, 43, 1e10};
++        pin("p6 full wilber", x, none, 3, kFullW, {0, 5, 7, 8}, 435.3, true, 0);
++        pin("p6 full ckmeans", x, none, 3, kFullC, {0, 5, 7, 8}, 435.3, true, 0);
++        pin("p6 exact", x, none, 3, kExactW, {0, 5, 7, 8}, 435.3, true, 0);
++    });
++
++    test("pin 7: [0]+1e12+{4,15,16,22,23,36} k=3: b=0,1,4,7 SSE 632/3", [&] {
++        const std::vector<double> x = {0, e12 + 4, e12 + 15, e12 + 16, e12 + 22, e12 + 23, e12 + 36};
++        const double want = 632.0 / 3.0;
++        // full precision: Candidate 0 (Wilber + Refine) already has it and must keep it
++        pin("p7 full wilber", x, none, 3, kFullW, {0, 1, 4, 7}, want, true, 0);
++        // exact_local matched the rational optimum on this input (tree check below)
++        CHECK(local(x, none, 3) == (std::vector<int>{0, 1, 4, 7}));
++        pin("p7 exact wilber", x, none, 3, kExactW, {0, 1, 4, 7}, want, true, 1);
++        pin("p7 exact ckmeans", x, none, 3, kExactC, {0, 1, 4, 7}, want, true, 1);
++        pin("p7 full ckmeans", x, none, 3, kFullC, {0, 1, 4, 7}, want, true, 1);
++    });
++
++    test("pin 8: [0,1,3,1e14] w=[1e4,1e-4,1e-4,1e4] k=3: both guards, b=0,2,3,4", [&] {
++        const std::vector<double> x = {0, 1, 3, 1e14}, w = {1e4, 1e-4, 1e-4, 1e4};
++        const double want = 9.999999900000001e-05; // 73786976294838210000/7378697703270796941
++        pin("p8 exact wilber", x, w, 3, kExactW, {0, 2, 3, 4}, want, true, 1);
++        pin("p8 exact ckmeans", x, w, 3, kExactC, {0, 2, 3, 4}, want, true, 0);
++        pin("p8 full wilber", x, w, 3, kFullW, {0, 2, 3, 4}, want, true, 0);
++        pin("p8 full ckmeans", x, w, 3, kFullC, {0, 2, 3, 4}, want, true, 0);
++    });
++
++    test("pin 9: [0,5e7,5e7+1] w=[0,1,1] k=1: weight guard only, SSE 0.5 not 0", [&] {
++        const std::vector<double> x = {0, 5e7, 5e7 + 1}, w = {0, 1, 1};
++        for (const auto& o : {kExactW, kExactC, kFullW, kFullC, kGrouped})
++            pin("p9", x, w, 1, o, {0, 3}, 0.5, true, 0);
++        CHECK(!lex1dx::guarded::value_guard_fires(x.data(), iota_bounds(3), nullptr));
++    });
++
++    test("pin 10: [0,1e8,1e8+1,2e8,2e8+1] w=[0,1,1,1,1] k=2: SSE 1.0 not 0.5", [&] {
++        const std::vector<double> x = {0, 1e8, 1e8 + 1, 2e8, 2e8 + 1}, w = {0, 1, 1, 1, 1};
++        CHECK(!lex1dx::guarded::value_guard_fires(x.data(), iota_bounds(5), nullptr));
++        for (const auto& o : {kExactW, kExactC, kFullW, kFullC, kGrouped})
++            pin("p10", x, w, 2, o, {0, 3, 5}, 1.0, true, 0);
++    });
++
++    test("pin 11: [0,5e7,5e7+1] w=[1e-24,1,1]: weight guard only", [&] {
++        const std::vector<double> x = {0, 5e7, 5e7 + 1}, w = {1e-24, 1, 1};
++        // value ratio 5e7 < 2^26
++        CHECK(lex1dx::guarded::value_guard_ratio(x.data(), iota_bounds(3), nullptr) == 5e7);
++        CHECK(!lex1dx::guarded::value_guard_fires(x.data(), iota_bounds(3), nullptr));
++        // k=1 (DP skipped): rational 0.50000000250000000 (= 0.5 + 2.5e-9 to double precision)
++        for (const auto& o : {kExactW, kExactC, kFullW, kFullC, kGrouped})
++            pin("p11 k=1", x, w, 1, o, {0, 3}, 0.5000000025000001, true, 0);
++        // k=2 (DP runs): optimum {0,5e7}|{5e7+1}, rational 2.4999999999999996e-09
++        for (const auto& o : {kExactW, kExactC, kFullW, kFullC})
++            pin("p11 k=2", x, w, 2, o, {0, 2, 3}, 2.4999999999999996e-09, true, 0);
++    });
++
++    test("pin 12 (deferred as a solver swap): exact_local alone on [0,1,4] w=[1e308,1,1] k=2", [&] {
++        const std::vector<double> x = {0, 1, 4}, w = {1e308, 1, 1};
++        CHECK(local(x, w, 2) == (std::vector<int>{0, 2, 3}));
++        // dev-0.2.0 rejects this input before any guard (W*span^2 overflows binary64): overflow_error
++        bool threw = false;
++        try { (void)fit(x, w, 2, kExactW); } catch (const std::overflow_error&) { threw = true; }
++        CHECK(threw);
++    });
++
++    test("dev-0.2.0 range check: overflow_error at 1, 2, 4 and 8 threads (pin 12 data, [0, 1e154, 4e154])", [&] {
++        const auto saved = lex::par::cfg();
++        for (int thr : {1, 2, 4, 8}) {
++            auto& c = lex::par::cfg();
++            c.threads = thr; c.par_sort = c.par_collapse = c.par_misc = thr > 1; c.auto_rule = false; c.min_par = 1;
++            bool t1 = false, t2 = false;
++            try { (void)fit({0, 1, 4}, {1e308, 1, 1}, 2, kExactW); } catch (const std::overflow_error&) { t1 = true; }
++            try { (void)fit({0, 1e154, 4e154}, {}, 2, kFullW); } catch (const std::overflow_error&) { t2 = true; }
++            CHECK_MSG(t1, "weighted [0,1,4] w=[1e308,1,1] k=2 must throw at threads " + std::to_string(thr));
++            CHECK_MSG(t2, "[0,1e154,4e154] k=2 must throw at threads " + std::to_string(thr));
++        }
++        lex::par::cfg() = saved;
++    });
++
++    test("pin 13: [1e16,1e16+2,1e16+4,1e16+8]: no guard; exact_local direct", [&] {
++        const std::vector<double> x = {e16, e16 + 2, e16 + 4, e16 + 8};
++        CHECK(!lex1dx::guarded::value_guard_fires(x.data(), iota_bounds(4), nullptr));
++        for (const auto& o : {kExactW, kExactC, kFullW, kFullC})
++            pin("p13 k=2", x, none, 2, o, {0, 3, 4}, 8.0, false, 0);
++        CHECK(local(x, none, 2) == (std::vector<int>{0, 3, 4}));
++        CHECK(local(x, none, 3) == (std::vector<int>{0, 2, 3, 4})); // tie: largest cuts
++        CHECK(rel_close(lex1dx::guarded::stable_sse(x.data(), nullptr, {0, 3, 4}), 8.0));
++    });
++
++    test("pin 14: [0,1,2] k=2, m=3: value guard does not fire", [&] {
++        const std::vector<double> x = {0, 1, 2};
++        CHECK(lex1dx::guarded::value_guard_ratio(x.data(), iota_bounds(3), nullptr) == 1.0);
++        for (const auto& o : {kExactC, kFullW, kFullC})
++            pin("p14", x, none, 2, o, {0, 2, 3}, 0.5, false, 0);
++        pin("p14 exact wilber", x, none, 2, kExactW, {0, 1, 3}, 0.5, false, 0); // equal-SSE tie, as 0.1.6
++    });
++
++    test("regression A: underflowing scaled weight, exact ckmeans keeps the 0.1.6 optimum", [&] {
++        // x=[-1e10,7,15,18] w=[1,1e160,1e-200,1] k=3. Rational unique optimum b=0,1,2,4 with
++        // SSE 9e-200 (8.999999999999999e-200 in binary64); b=0,1,3,4 is 6.4e-199.
++        const std::vector<double> x = {-1e10, 7, 15, 18}, w = {1, 1e160, 1e-200, 1};
++        const Result r = fit(x, w, 3, kExactC);
++        CHECK(r.guarded);
++        CHECK(r.candidate == 0);
++        CHECK(r.bounds == (std::vector<int>{0, 1, 2, 4}));
++        CHECK(r.sse != 0);
++        CHECK(rel_close(r.sse, 8.999999999999999e-200, 1e-12));
++        // the residual keeps an underflowing scaled weight: [7,15] w=[1e160,1e-200] is 6.4e-199
++        CHECK(rel_close(lex1dx::guarded::stable_sse(x.data(), w.data(), {0, 1, 3, 4}), 6.4e-199, 1e-12));
++        // Candidate 1 is skipped when a positive weight underflows w / max_pos
++        lex1dx::guarded::WeightStats s;
++        s.min_pos = 1e-200; s.max_pos = 1e160;
++        CHECK(!lex1dx::guarded::weights_normalize(true, s));
++        CHECK(lex1dx::guarded::weights_normalize(false, s));
++        // 0.1.6 cuts kept elsewhere: exact Wilber and full precision return b=0,1,3,4
++        for (const auto& o : {kExactW, kFullW, kFullC}) {
++            const Result q = fit(x, w, 3, o);
++            CHECK(q.candidate == 0);
++            CHECK(q.bounds == (std::vector<int>{0, 1, 3, 4}));
++            CHECK(rel_close(q.sse, 6.4e-199, 1e-12));
++        }
++    });
++
++    test("regression B: equal-SSE tie and a 1-ulp weight keep Candidate 0", [&] {
++        // x=[-1e14,12,15,16,19] w=[2,1,3,3,1] k=3: b=0,1,2,5 and b=0,1,4,5 both have SSE 12.
++        const std::vector<double> x = {-1e14, 12, 15, 16, 19}, w = {2, 1, 3, 3, 1};
++        for (const auto& o : {kFullW, kFullC, kExactC}) {
++            const Result r = fit(x, w, 3, o);
++            CHECK(r.guarded);
++            CHECK(r.candidate == 0);
++            CHECK(r.bounds == (std::vector<int>{0, 1, 4, 5}));
++            CHECK(rel_close(r.sse, 12.0));
++        }
++        // w[1] one ulp below 1: rational unique optimum b=0,1,4,5, SSE 11.999999999999998
++        const std::vector<double> wu = {2, std::nextafter(1.0, 0.0), 3, 3, 1};
++        for (const auto& o : {kFullW, kFullC}) {
++            const Result r = fit(x, wu, 3, o);
++            CHECK(r.candidate == 0);
++            CHECK(r.bounds == (std::vector<int>{0, 1, 4, 5}));
++            CHECK(rel_close(r.sse, 11.999999999999998));
++        }
++        using lex1dx::guarded::strictly_better;
++        CHECK(!strictly_better(11.999999999999998, 12.0));
++        CHECK(strictly_better(11.9, 12.0));
++        CHECK(!strictly_better(std::numeric_limits<double>::infinity(), 12.0));
++        CHECK(strictly_better(1.0, std::numeric_limits<double>::infinity()));
++    });
++
++    test("regression C: subnormal scaled weight, full ckmeans keeps Candidate 0", [&] {
++        // x=[-1e10,7,15,22] w=[1,1e100,7e-224,1] k=3. 7e-224 / 1e100 is the smallest subnormal.
++        // Rational unique optimum b=0,1,2,4 with SSE 3.43e-222; b=0,1,3,4 is 4.48e-222 (both
++        // binary64 values are the rational ones rounded). 665cdd8 scored [7,15] as 3.162e-222.
++        const std::vector<double> x = {-1e10, 7, 15, 22}, w = {1, 1e100, 7e-224, 1};
++        using lex1dx::guarded::bin_moments_stable;
++        double mu = 0, s = 0;
++        bin_moments_stable(x.data(), w.data(), 1, 3, mu, s);
++        CHECK_MSG(rel_close(s, 4.48e-222), "bin [7,15] " + std::to_string(s / 4.48e-222));
++        bin_moments_stable(x.data(), w.data(), 2, 4, mu, s);
++        CHECK_MSG(rel_close(s, 3.43e-222), "bin [15,22] " + std::to_string(s / 3.43e-222));
++        CHECK(rel_close(lex1dx::guarded::stable_sse(x.data(), w.data(), {0, 1, 2, 4}), 3.43e-222));
++        CHECK(rel_close(lex1dx::guarded::stable_sse(x.data(), w.data(), {0, 1, 3, 4}), 4.48e-222));
++        for (const auto& o : {kFullC, kExactC}) {
++            const Result r = fit(x, w, 3, o);
++            CHECK(r.guarded);
++            CHECK_MSG(r.candidate == 0, "C candidate " + std::to_string(r.candidate));
++            CHECK_MSG(r.bounds == (std::vector<int>{0, 1, 2, 4}), "C bounds " + show_b(r.bounds));
++            CHECK_MSG(rel_close(r.sse, 3.43e-222), "C sse " + std::to_string(r.sse / 3.43e-222));
++        }
++        // Wilber returns the 0.1.6 cuts b=0,1,3,4, now reported at their true SSE
++        for (const auto& o : {kExactW, kFullW}) {
++            const Result q = fit(x, w, 3, o);
++            CHECK(q.candidate == 0);
++            CHECK(q.bounds == (std::vector<int>{0, 1, 3, 4}));
++            CHECK(rel_close(q.sse, 4.48e-222));
++        }
++        // Candidate 1 is skipped when min_pos / max_pos is zero or a subnormal value
++        lex1dx::guarded::WeightStats st;
++        st.min_pos = 7e-224; st.max_pos = 1e100;
++        CHECK(!lex1dx::guarded::weights_normalize(true, st));
++        CHECK(lex1dx::guarded::weights_normalize(false, st));
++        st.min_pos = std::numeric_limits<double>::min(); st.max_pos = 1.0;
++        CHECK(lex1dx::guarded::weights_normalize(true, st));
++    });
++
++    test("value guard: threshold, two-sided term only for m >= 4 with interior > 0", [&] {
++        using lex1dx::guarded::value_guard_ratio;
++        const double t = lex1dx::guarded::kValueGuardRatio;
++        std::vector<double> x = {0, 1, 1 + t};
++        CHECK(value_guard_ratio(x.data(), iota_bounds(3), nullptr) == t); // not > 2^26
++        CHECK(!lex1dx::guarded::value_guard_fires(x.data(), iota_bounds(3), nullptr));
++        x = {0, 1, 2 + t};
++        CHECK(lex1dx::guarded::value_guard_fires(x.data(), iota_bounds(3), nullptr));
++        x = {0, 1};
++        CHECK(value_guard_ratio(x.data(), iota_bounds(2), nullptr) == 0);
++        // m = 4 with interior == 0 cannot happen on distinct sorted atoms; groups of equal values
++        x = {0, 5, 5, 10};
++        CHECK(value_guard_ratio(x.data(), std::vector<int>{0, 1, 2, 3, 4}, nullptr) == 1.0);
++        // grouped precision: bounds map through elem_start before indexing raw values
++        const std::vector<double> raw = {0, 1, 1, 4, 1e10, 1e10};
++        const std::vector<int> elem_start = {0, 1, 3, 4, 6};
++        CHECK(value_guard_ratio(raw.data(), iota_bounds(4), elem_start.data()) > t);
++    });
++
++    test("weight guard: zero weight, ratio >= 1e6 by multiply, unweighted never", [&] {
++        using lex1dx::guarded::WeightStats;
++        using lex1dx::guarded::weight_guard_fires;
++        WeightStats s;
++        s.min_pos = 1; s.max_pos = 1e6 - 1;
++        CHECK(!weight_guard_fires(true, s));
++        s.max_pos = 1e6;
++        CHECK(weight_guard_fires(true, s));
++        CHECK(!weight_guard_fires(false, s));
++        s.max_pos = 1; s.has_zero = true;
++        CHECK(weight_guard_fires(true, s));
++        s.has_zero = false; s.min_pos = 4.9e-324; s.max_pos = 1e-300;
++        CHECK(weight_guard_fires(true, s));
++        const Result r = lex1dx::cluster(std::vector<double>{0, 1, 2, 3}, std::vector<double>{1, 2, 3, 4}, 2);
++        CHECK(!r.guarded);
++        CHECK(r.candidate == 0);
++    });
++
++    test("bin_moments_stable: zero-weight bin reports 0, origin skips zero weights", [&] {
++        const std::vector<double> x = {-1e16, 0, 1, 100}, w = {0, 1, 1, 1};
++        double m = 0, s = 0;
++        lex1dx::guarded::bin_moments_stable(x.data(), w.data(), 0, 1, m, s);
++        CHECK(s == 0);
++        lex1dx::guarded::bin_moments_stable(x.data(), w.data(), 0, 3, m, s);
++        CHECK(rel_close(s, 0.5));
++        CHECK(rel_close(m, 0.5));
++    });
++
++    test("value guard with k <= 1 or k >= groups: no extra candidates", [&] {
++        const std::vector<double> x = {0, 1, 4, 1e10};
++        const Result r1 = lex1dx::cluster(x, 1, kExactW);
++        CHECK(r1.guarded && r1.candidate == 0 && r1.bounds == (std::vector<int>{0, 4}));
++        const Result r4 = lex1dx::cluster(x, 4, kFullW);
++        CHECK(r4.guarded && r4.candidate == 0 && r4.sse == 0);
++    });
++
++    test("unguarded data: guarded false, candidate 0", [&] {
++        std::vector<double> x;
++        for (int i = 0; i < 2000; ++i) x.push_back(std::sin(i * 0.37) * 100 + i * 0.01);
++        for (const auto& o : {kExactW, kFullW, kFullC, kGrouped}) {
++            const Result r = lex1dx::cluster(x, 16, o);
++            CHECK(!r.guarded);
++            CHECK(r.candidate == 0);
++        }
++    });
++
++    test("2 GiB cap: an exact_local candidate over the cap is skipped (helper)", [&] {
++        // Candidate 1 runs only if extra_candidate_fits; Candidate 0 keeps the 0.1.6 throw.
++        CHECK(lex1dx::guarded::extra_candidate_fits(3, 1000));
++        CHECK(!lex1dx::guarded::extra_candidate_fits(1000, 600001));
++        CHECK(lex1dx::guarded::extra_candidate_fits(1000, 537000) ==
++              (lex1dx::ckmeans_table_bytes(1000, 537000) <= lex1dx::ckmeans_fallback_cap_bytes));
++    });
++
++    test("value-guard n>32768: threads 1 vs 8, default min_par, Candidate 2 uses par_tuned_collapse", [&] {
++        const auto saved = lex::par::cfg();
++        // split (tiny + huge), n=70000 k=16: Candidate 2 wins (same shape as the identity battery).
++        const int n = 70000;
++        std::vector<double> x(static_cast<std::size_t>(n));
++        for (int i = 0; i < n; ++i)
++            x[static_cast<std::size_t>(i)] = (i < n / 2 ? i * 1e-150 : 1e150 + i * 1e135);
++        auto run = [&](int thr) {
++            auto& c = lex::par::cfg();
++            c.threads = thr;
++            c.par_sort = c.par_collapse = c.par_misc = (thr > 1);
++            c.auto_rule = false;
++            c.min_par = 1u << 15; // default; do not lower it
++            return lex1dx::cluster(x, 16, kFullW);
++        };
++        const Result r1 = run(1);
++        const Result r8 = run(8);
++        CHECK(r1.guarded);
++        CHECK(r1.candidate == 2);
++        same_result("n>32768 threads 1 vs 8", r1, r8);
++        lex::par::cfg() = saved;
++    });
++
++    test("weighted sig>0 escalation to used_sig=0 is equal to a direct sig=0 fit", [&] {
++        // Eight distinct values that share a 15-significant-digit group, so grouping
++        // yields one group and cluster() falls back to full precision, moving the
++        // sorted values and weights into Atoms (the pre-fix sorted_ref bug).
++        std::vector<double> x = {1.0};
++        for (int i = 1; i < 8; ++i) x.push_back(std::nextafter(x.back(), 2.0));
++        std::vector<double> w = {1, 2, 3, 4, 5, 6, 7, 8};
++        Options grouped = kFullW;
++        grouped.sig = 5;
++        Options full = kFullW; // sig = 0
++        const auto saved = lex::par::cfg();
++        auto run = [&](const Options& o, int thr) {
++            auto& c = lex::par::cfg();
++            c.threads = thr;
++            c.par_sort = c.par_collapse = c.par_misc = (thr > 1);
++            c.auto_rule = false;
++            c.min_par = 1;
++            return lex1dx::cluster(x, w, 4, o);
++        };
++        const Result direct = run(full, 1);
++        CHECK(direct.sig == 0);
++        for (int thr : {1, 2, 8}) {
++            const Result r = run(grouped, thr);
++            CHECK_MSG(r.sig == 0, "escalation left used_sig=0 at threads " + std::to_string(thr));
++            same_result(("escalation vs sig=0 at threads " + std::to_string(thr)).c_str(), direct, r);
++        }
++        lex::par::cfg() = saved;
++    });
++
++    test("group_fast<false> equals group_fast_par(..., false), including inward_upper", [&] {
++        const auto saved = lex::par::cfg();
++        const double inf = std::numeric_limits<double>::infinity();
++        const double denorm = std::numeric_limits<double>::denorm_min();
++        std::vector<double> xs{-1.00005, -1.0, -denorm, 0.0, denorm,
++            0.999995, 1.0, 1.0, std::nextafter(1.00005, 0.0), 1.00005,
++            std::nextafter(1.00005, inf), 10.0};
++        // Pad so the parallel path is taken at the default min_par (1<<15) with 8 threads.
++        xs.reserve(40000);
++        for (int i = 0; i < 39988; ++i) xs.push_back(10.0 + static_cast<double>(i + 1) * 0.001);
++        auto& c = lex::par::cfg();
++        c.threads = 8; c.par_misc = true; c.auto_rule = false; c.min_par = 1u << 15;
++        const long before = siggroup::par_calls().load();
++        for (int sig : {1, 5, 9}) {
++            const auto serial = siggroup::group_fast<false>(xs, sig);
++            const auto par = siggroup::group_fast_par(xs, sig, false);
++            CHECK(serial.start == par.start);
++            CHECK(serial.mean == par.mean);
++            CHECK(serial.w == par.w);
++            CHECK(par.sum.empty() && par.sumsq.empty());
++        }
++        CHECK(siggroup::par_calls().load() > before); // the parallel body ran
++        lex::par::cfg() = saved;
++    });
++
++    return finish();
++}
 diff -ruN W_pristine/cpp/tests/test_pool_ctor_fail.cpp W/cpp/tests/test_pool_ctor_fail.cpp
 --- W_pristine/cpp/tests/test_pool_ctor_fail.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/tests/test_pool_ctor_fail.cpp	2026-11-29 00:11:18.000000000 -0500
-@@ -0,0 +1,76 @@
++++ W/cpp/tests/test_pool_ctor_fail.cpp	2026-12-02 09:42:11.000000000 -0500
+@@ -0,0 +1,81 @@
 +// Pool constructor cleanup when worker creation fails partway.
 +// pthread_create is interposed so that the K-th creation inside Pool(n) fails with EAGAIN (std::thread then
 +// throws std::system_error). Checks, for every n in 2..8 and every K in 1..n-1:
@@ -2343,6 +3576,11 @@ diff -ruN W_pristine/cpp/tests/test_pool_ctor_fail.cpp W/cpp/tests/test_pool_cto
 +    // Warm-up: TSan starts its own background thread lazily at the first user thread and keeps it for the life of
 +    // the process, so take the baselines only after one ordinary pool has come and gone.
 +    { lex::par::Pool warm(2); }
++    // Also run one failing construction before measuring: a sanitizer runtime can start a helper thread on the first
++    // failed thread creation or exception, which would otherwise be counted against the first case.
++    g_count = true; g_countdown = 1;
++    try { lex::par::Pool p(2); } catch (const std::system_error&) {}
++    g_count = false; g_countdown = 0;
 +    for (int n = 2; n <= 8; ++n) {
 +        for (int k = 1; k <= n - 1; ++k) {
 +            const int base = nthreads();
@@ -2370,7 +3608,7 @@ diff -ruN W_pristine/cpp/tests/test_pool_ctor_fail.cpp W/cpp/tests/test_pool_cto
 +}
 diff -ruN W_pristine/cpp/tests/test_pool_ex.cpp W/cpp/tests/test_pool_ex.cpp
 --- W_pristine/cpp/tests/test_pool_ex.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/tests/test_pool_ex.cpp	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/tests/test_pool_ex.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,97 @@
 +// Exception-safety and concurrent-cluster smoke for the thread pool.
 +#include "par.hpp"
@@ -2471,7 +3709,7 @@ diff -ruN W_pristine/cpp/tests/test_pool_ex.cpp W/cpp/tests/test_pool_ex.cpp
 +}
 diff -ruN W_pristine/cpp/tests/test_prof_isolation.cpp W/cpp/tests/test_prof_isolation.cpp
 --- W_pristine/cpp/tests/test_prof_isolation.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/tests/test_prof_isolation.cpp	2026-11-29 10:06:12.015379688 -0500
++++ W/cpp/tests/test_prof_isolation.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,63 @@
 +// Concurrent profiling isolation with the thread_local prof().
 +// Three threads call cluster() at the same time on different inputs: two with their own Prof, one with none.
@@ -2519,7 +3757,7 @@ diff -ruN W_pristine/cpp/tests/test_prof_isolation.cpp W/cpp/tests/test_prof_iso
 +    const Counts refA = one(A, ka, nullptr), refB = one(B, kb, nullptr);
 +    if (refA == refB) { std::printf("test setup: reference counters of the two inputs coincide\n"); return 2; }
 +    const int R = 25;
-+    std::atomic<int> badA{0}, badB{0}, nonnullMain{0}, ready{0};
++    std::atomic<int> go{0}, badA{0}, badB{0}, nonnullMain{0}, ready{0};
 +    auto worker = [&](const std::vector<double>& x, int k, const Counts& ref, std::atomic<int>& bad) {
 +        ready.fetch_add(1); while (ready.load() < 3) std::this_thread::yield();
 +        for (int r = 0; r < R; ++r) { lex::par::Prof pf{}; Counts got = one(x, k, &pf); if (!(got == ref)) bad.fetch_add(1); }
@@ -2536,9 +3774,40 @@ diff -ruN W_pristine/cpp/tests/test_prof_isolation.cpp W/cpp/tests/test_prof_iso
 +    std::printf("test_prof_isolation: calls=%d mixed_A=%d mixed_B=%d leaked_prof_pointer=%d\n", 2 * R, badA.load(), badB.load(), nonnullMain.load());
 +    return (badA || badB || nonnullMain) ? 1 : 0;
 +}
+diff -ruN W_pristine/cpp/tests/test_review.cpp W/cpp/tests/test_review.cpp
+--- W_pristine/cpp/tests/test_review.cpp	2026-12-02 09:42:11.000000000 -0500
++++ W/cpp/tests/test_review.cpp	2026-12-02 09:42:11.000000000 -0500
+@@ -241,6 +241,27 @@
+         CHECK((r3.bounds == std::vector<int>({0, 1, 2, 3})));
+     });
+ 
++    test("significant-digit fast path preserves boundary steps and group summaries", [&] {
++        const double inf = std::numeric_limits<double>::infinity();
++        const double smallest_normal = std::numeric_limits<double>::min();
++        for (double hi : {denorm, smallest_normal, 2 * smallest_normal,
++                          std::nextafter(1.0, inf), 1.0, dmax, inf}) {
++            double expected = hi;
++            for (int i = 0; i < 8; ++i) expected = std::nextafter(expected, -inf);
++            CHECK(siggroup::inward_upper(hi) == expected);
++        }
++        const std::vector<double> xs{-1.00005, -1.0, -denorm, 0.0, denorm,
++            0.999995, 1.0, 1.0, std::nextafter(1.00005, 0.0), 1.00005,
++            std::nextafter(1.00005, inf), 10.0};
++        for (int sig : {1, 5, 9}) {
++            const auto full = siggroup::group_fast(xs, sig);
++            const auto lean = siggroup::group_fast<false>(xs, sig);
++            CHECK(lean.start == full.start);
++            CHECK(lean.mean == full.mean);
++            CHECK(lean.w == full.w);
++        }
++    });
++
+     test("finding 5: assign(NaN) is rejected; finite queries are unchanged; default_M", [&] {
+         const Result r = cluster(std::vector<double>{1, 2, 3, 4}, 2, exact_ck());
+         CHECK(r.assign(1) == 0);
 diff -ruN W_pristine/cpp/tests/test_weighted_guard.cpp W/cpp/tests/test_weighted_guard.cpp
 --- W_pristine/cpp/tests/test_weighted_guard.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ W/cpp/tests/test_weighted_guard.cpp	2026-11-29 00:11:18.000000000 -0500
++++ W/cpp/tests/test_weighted_guard.cpp	2026-12-02 09:42:11.000000000 -0500
 @@ -0,0 +1,36 @@
 +// Weighted inputs: A huge weight times a finite value must be rejected with
 +// std::overflow_error (or the weights error when their sum overflows), never returned as NaN.
